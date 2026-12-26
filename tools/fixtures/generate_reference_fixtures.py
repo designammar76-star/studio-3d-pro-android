@@ -471,8 +471,14 @@ def verify_fixtures(output: Path, require_binary_fbx: bool = False) -> None:
     if not hdr.startswith(b"#?RADIANCE"):
         raise AssertionError("Radiance HDR signature invalid")
     try:
-        header_text, payload = hdr.split(b"\\n\\n", 1)
-        resolution_line = payload.splitlines()[0].decode("ascii")
+        separator = hdr.find(b"\\n\\n")
+        if separator < 0:
+            raise ValueError("missing header terminator")
+        resolution_start = separator + 2
+        resolution_end = hdr.find(b"\\n", resolution_start)
+        if resolution_end < 0:
+            raise ValueError("missing resolution-line terminator")
+        resolution_line = hdr[resolution_start:resolution_end].decode("ascii")
         fields = resolution_line.split()
         if len(fields) != 4 or fields[0] != "-Y" or fields[2] != "+X":
             raise ValueError("unexpected Radiance resolution line")
@@ -484,7 +490,7 @@ def verify_fixtures(output: Path, require_binary_fbx: bool = False) -> None:
         raise AssertionError(f"Expected 256x128 studio HDRI, got {width}x{height}")
 
     # Validate every scanline marker and all four channel packet lengths.
-    cursor = len(header_text) + 2 + len(resolution_line.encode("ascii")) + 1
+    cursor = resolution_end + 1
     for row in range(height):
         if cursor + 4 > len(hdr):
             raise AssertionError(f"Radiance HDR scanline {row} header is truncated")

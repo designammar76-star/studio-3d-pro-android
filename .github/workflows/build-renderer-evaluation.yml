@@ -126,19 +126,21 @@ jobs:
           "$BUILD_TOOLS/aapt" dump badging "$APK" | grep -F "package: name='com.studio3dpro.nativepoc'"
 
           ENTRIES="$(unzip -Z1 "$APK")"
-          for REQUIRED in \\
-            "lib/arm64-v8a/libfilament-jni.so" \\
-            "lib/arm64-v8a/libfilament-utils-jni.so" \\
-            "lib/arm64-v8a/libgltfio-jni.so" \\
-            "assets/reference_sphere.glb" \\
-            "assets/studio_environment.hdr"; do
-            printf '%s\\n' "$ENTRIES" | grep -Fxq "$REQUIRED" || {
+          REQUIRED_ENTRIES=(
+            "lib/arm64-v8a/libfilament-jni.so"
+            "lib/arm64-v8a/libfilament-utils-jni.so"
+            "lib/arm64-v8a/libgltfio-jni.so"
+            "assets/reference_sphere.glb"
+            "assets/studio_environment.hdr"
+          )
+          for REQUIRED in "${REQUIRED_ENTRIES[@]}"; do
+            if ! grep -Fxq "$REQUIRED" <<< "$ENTRIES"; then
               echo "Missing required APK entry: $REQUIRED"
               exit 1
-            }
+            fi
           done
 
-          if printf '%s\\n' "$ENTRIES" | grep -Eq '^lib/(armeabi-v7a|x86|x86_64)/'; then
+          if grep -Eq '^lib/(armeabi-v7a|x86|x86_64)/' <<< "$ENTRIES"; then
             echo "Unexpected non-arm64 native library found in arm64-only APK"
             exit 1
           fi

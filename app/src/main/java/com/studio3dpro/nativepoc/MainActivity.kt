@@ -53,6 +53,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -111,6 +112,15 @@ private enum class EditorSection(val title: String, val symbol: String) {
 }
 
 @Composable
+@Composable
+fun FilamentEditorContent() {
+    val context = LocalContext.current
+    val capabilities = remember(context) {
+        RendererCapabilities.fromPackageManager(context.packageManager)
+    }
+    StudioEditorScreen(capabilities = capabilities)
+}
+
 private fun StudioEditorScreen(capabilities: RendererCapabilities) {
     var backend by remember { mutableStateOf(RendererBackend.OPENGL) }
     var lightingPreset by remember { mutableStateOf(LightingPreset.STUDIO) }

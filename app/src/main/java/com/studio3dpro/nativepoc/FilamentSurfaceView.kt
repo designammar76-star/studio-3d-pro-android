@@ -13,6 +13,7 @@ import com.google.android.filament.IndirectLight
 import com.google.android.filament.LightManager
 import com.google.android.filament.Skybox
 import com.google.android.filament.Texture
+import com.google.android.filament.ToneMapper
 import com.google.android.filament.View
 import com.google.android.filament.utils.HDRLoader
 import com.google.android.filament.utils.IBLPrefilterContext
@@ -290,9 +291,11 @@ class FilamentSurfaceView(
         val currentViewer = viewer ?: return
 
         try {
+            // ToneMapper is consumed synchronously while the LUT is built.
+            val acesToneMapper = ToneMapper.ACES()
             val next = ColorGrading.Builder()
-                .quality(ColorGrading.QualityLevel.MEDIUM)
-                .toneMapping(ColorGrading.ToneMapping.ACES)
+                .quality(ColorGrading.QualityLevel.HIGH)
+                .toneMapper(acesToneMapper)
                 .exposure(settings.exposure.coerceIn(-2f, 2f))
                 .contrast(settings.contrast.coerceIn(0.5f, 1.5f))
                 .saturation(settings.saturation.coerceIn(0f, 2f))

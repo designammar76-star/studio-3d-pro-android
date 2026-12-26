@@ -19,7 +19,7 @@ Generate the fixtures using the commands in `tools/fixtures/README.md`. The prim
 The spheres share one UV-mapped geometry/accessor set so material changes can be compared without changing topology. The third sphere uses the generated checker texture; all five materials remain standard glTF 2.0 metallic-roughness materials.
 
 Supporting assets:
-- `studio_environment.hdr`: deterministic 16×8 Radiance RGBE gradient. It is a repeatable HDR decoding/IBL smoke asset, not a photographic studio environment.
+- `studio_environment.hdr`: deterministic 256×128 Radiance RGBE studio HDRI with neutral cyclorama energy and distinct neutral, cool and warm softbox panels. It is synthetic and reproducible, not a photographic capture.
 - `studio_checker.png`: deterministic sRGB texture for UV and base-color sampling checks.
 - `reference_project.s3d`: ZIP container with manifest, scene description, GLB, texture and HDR bytes plus per-asset SHA-256 values.
 - FBX and OBJ/STL fixtures are format-test inputs, not part of the PBR comparison strip.

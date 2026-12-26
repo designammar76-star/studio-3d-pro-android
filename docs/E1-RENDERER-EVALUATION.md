@@ -23,7 +23,7 @@ The E1 Renderer Lab is a native Kotlin + Jetpack Compose application shell. It u
 - Orbit, pan and pinch zoom through Filament's ModelViewer.
 - Approximate CPU-side frame interval, p95 frame interval and first-rendered-frame time.
 
-The environment map is deliberately small (16×8) so it can be generated and loaded reproducibly in CI. It is a smoke/reference environment, not a final studio HDR asset. The PBR strip is deterministic and synthetic.
+The environment map is a deterministic 256×128 Radiance RGBE studio HDRI with separate neutral/cool/warm reflection panels. Every scanline RLE packet and the complete payload length are validated. It is a synthetic reference environment, not a photographic HDR capture. The PBR strip is deterministic and synthetic.
 
 ## 3. Important scope boundary
 
@@ -36,9 +36,9 @@ The frame numbers in the UI are CPU-side Choreographer intervals. They are not G
 ## 4. Build and validation
 
 The dedicated workflow:
-1. Installs JDK 17, Gradle 9.6.0 and Android SDK 36.
+1. Installs JDK 17 and Gradle 9.6.0, then downloads Android API 37.2-ext25 and verifies its official package digest before installation.
 2. Generates the GLB and HDR assets from the versioned fixture generator.
-3. Runs `testDebugUnitTest` and `assembleDebug`.
+3. Runs `testDebugUnitTest` and `assembleDebug`, then verifies JUnit XML, APK signature, package ID, arm64 native libraries and embedded GLB/HDR assets.
 4. Prints APK size and SHA-256, then uploads an arm64 debug APK.
 
 CI success establishes compilation, JVM tests and packaging only. It does not prove that Filament starts on a physical device or that Vulkan works on the target GPU. The user-device run must capture the device/model, Android build, GPU driver, selected backend, startup/first-frame time, frame-time percentiles, memory and screenshots of the fixed scene.
@@ -54,3 +54,19 @@ CI success establishes compilation, JVM tests and packaging only. It does not pr
 - Record a weighted decision ADR only after all required candidate evidence is reviewed.
 
 No final engine selection, main-branch change or PR merge is authorized by this work.
+
+
+## 6. First verified CI package
+
+The first successful build is recorded at [run 51997606357](https://github.com/designammar76-star/studio-3d-pro-android/actions/runs/51997606357), commit `39eb101a2e97af1c0ee1fad47d53bf74ac0bedaf`.
+
+- JVM task: `:app:testDebugUnitTest` — passed.
+- Android task: `:app:assembleDebug` — passed.
+- APK size: 18,651,829 bytes.
+- APK SHA-256: `a54b51f9ac973f31ac9fb890598917faaabd5fd5adb1648686225050e8ad11e7`.
+- Artifact ID: `17931029952`.
+- Artifact ZIP SHA-256: `8627e6be0a40d10c1c980d86286ddd5077a5964e27128840d62a5e0b64855cb5`.
+
+The artifact was downloaded and independently inspected in the current session: ZIP integrity passed; the APK contains `libfilament-jni.so`, `libfilament-utils-jni.so` and `libgltfio-jni.so` under `arm64-v8a`, plus the reference GLB and HDR assets. The artifact contents are not a physical-device runtime test.
+
+Filament 1.82.0 emitted a deprecation warning for the former `ColorGrading.Builder.toneMapping(ToneMapping.ACES)` API. This E1 update migrates to `ToneMapper.ACES` and uses the HIGH 32-bit LUT quality mode. The current commit must pass CI again before this refinement is accepted.

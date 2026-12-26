@@ -264,22 +264,62 @@ def rgbe(red: float, green: float, blue: float) -> tuple[int, int, int, int]:
             min(255, int(blue * scale)), max(0, min(255, exponent + 128)))
 
 
-def make_hdr(width: int = 16, height: int = 8) -> bytes:
-    header = b"#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 8 +X 16\n"
+def make_hdr(width: int = 256, height: int = 128) -> bytes:
+    """Build a repeatable studio HDRI with distinct softboxes for PBR reflections."""
+    if not (8 <= width <= 32767 and 1 <= height <= 32767):
+        raise ValueError("Radiance RLE dimensions must be width 8..32767 and height 1..32767")
+
+    header = (
+        f"#?RADIANCE\\nFORMAT=32-bit_rle_rgbe\\n\\n-Y {height} +X {width}\\n"
+    ).encode("ascii")
     output = bytearray(header)
+
     for y in range(height):
+        v = y / max(1, height - 1)
         pixels = []
         for x in range(width):
-            horizon = 0.4 + 1.2 * (1.0 - y / max(1, height - 1))
-            warm = x / max(1, width - 1)
-            pixels.append(rgbe(horizon * (0.7 + 0.5 * warm),
-                               horizon * (0.75 + 0.15 * (1.0 - warm)),
-                               horizon * (0.9 + 0.35 * (1.0 - warm))))
+            u = x / max(1, width - 1)
+
+            # Neutral studio cyclorama: restrained background energy with a soft
+            # vertical gradient. The panels below supply high-frequency highlights.
+            base = 0.105 + 0.11 * (1.0 - abs(v - 0.48) / 0.58)
+            if v > 0.70:
+                base *= 0.72
+            red = base * (0.97 + 0.10 * (1.0 - u))
+            green = base
+            blue = base * (1.04 - 0.10 * (1.0 - u))
+
+            # Large overhead softbox.
+            if 10 <= y < 26 and int(width * 0.16) <= x < int(width * 0.76):
+                red, green, blue = 8.5, 8.2, 7.7
+
+            # Cool vertical fill panel on the right.
+            if int(height * 0.27) <= y < int(height * 0.82) and int(width * 0.84) <= x < int(width * 0.94):
+                red, green, blue = 4.8, 6.2, 8.5
+
+            # Broad neutral key panel on the left.
+            if int(height * 0.24) <= y < int(height * 0.80) and int(width * 0.055) <= x < int(width * 0.14):
+                red, green, blue = 7.8, 7.4, 6.8
+
+            # Warm secondary softbox for useful chromatic reflection references.
+            if int(height * 0.34) <= y < int(height * 0.58) and int(width * 0.22) <= x < int(width * 0.34):
+                red, green, blue = 8.0, 4.8, 2.8
+
+            # Narrow reflector-card highlight.
+            if int(height * 0.38) <= y < int(height * 0.62) and int(width * 0.56) <= x < int(width * 0.59):
+                red, green, blue = 3.6, 3.8, 4.2
+
+            pixels.append(rgbe(red, green, blue))
+
+        # Each Radiance RLE literal packet is limited to at most 128 samples.
         output.extend((2, 2, (width >> 8) & 255, width & 255))
         for channel in range(4):
             values = [pixel[channel] for pixel in pixels]
-            output.append(len(values))  # Radiance literal packet, 1..128 samples.
-            output.extend(values)
+            for offset in range(0, width, 128):
+                packet = values[offset:offset + 128]
+                output.append(len(packet))
+                output.extend(packet)
+
     return bytes(output)
 
 
@@ -428,8 +468,55 @@ def verify_fixtures(output: Path, require_binary_fbx: bool = False) -> None:
             raise AssertionError(f"Expected binary FBX 7400, received {binary_version}")
 
     hdr = (output / "studio_environment.hdr").read_bytes()
-    if not hdr.startswith(b"#?RADIANCE") or b"-Y 8 +X 16" not in hdr[:128]:
-        raise AssertionError("Radiance HDR header/resolution invalid")
+    if not hdr.startswith(b"#?RADIANCE"):
+        raise AssertionError("Radiance HDR signature invalid")
+    try:
+        header_text, payload = hdr.split(b"\\n\\n", 1)
+        resolution_line = payload.splitlines()[0].decode("ascii")
+        fields = resolution_line.split()
+        if len(fields) != 4 or fields[0] != "-Y" or fields[2] != "+X":
+            raise ValueError("unexpected Radiance resolution line")
+        height, width = int(fields[1]), int(fields[3])
+    except (ValueError, UnicodeDecodeError, IndexError) as error:
+        raise AssertionError(f"Radiance HDR resolution header invalid: {error}") from error
+
+    if (width, height) != (256, 128):
+        raise AssertionError(f"Expected 256x128 studio HDRI, got {width}x{height}")
+
+    # Validate every scanline marker and all four channel packet lengths.
+    cursor = len(header_text) + 2 + len(resolution_line.encode("ascii")) + 1
+    for row in range(height):
+        if cursor + 4 > len(hdr):
+            raise AssertionError(f"Radiance HDR scanline {row} header is truncated")
+        marker = hdr[cursor:cursor + 4]
+        cursor += 4
+        expected_marker = bytes((2, 2, (width >> 8) & 255, width & 255))
+        if marker != expected_marker:
+            raise AssertionError(f"Radiance HDR scanline {row} has an invalid RLE marker")
+
+        for channel in range(4):
+            decoded_samples = 0
+            while decoded_samples < width:
+                if cursor >= len(hdr):
+                    raise AssertionError(f"Radiance HDR row {row}, channel {channel} is truncated")
+                packet_length = hdr[cursor]
+                cursor += 1
+                if packet_length == 0:
+                    raise AssertionError("Radiance HDR RLE packet length cannot be zero")
+                if packet_length > 128:
+                    run_length = packet_length - 128
+                    if cursor >= len(hdr):
+                        raise AssertionError("Radiance HDR run packet is missing its value")
+                    cursor += 1
+                    decoded_samples += run_length
+                else:
+                    cursor += packet_length
+                    decoded_samples += packet_length
+                if cursor > len(hdr) or decoded_samples > width:
+                    raise AssertionError("Radiance HDR RLE packet overruns its scanline")
+
+    if cursor != len(hdr):
+        raise AssertionError("Radiance HDR contains trailing or unparsed payload bytes")
 
     with zipfile.ZipFile(output / "reference_project.s3d") as bundle:
         if bundle.testzip() is not None:

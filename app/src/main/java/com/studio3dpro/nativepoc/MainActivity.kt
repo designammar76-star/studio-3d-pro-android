@@ -487,8 +487,16 @@ data class RendererCapabilities(
             return RendererCapabilities(
                 vulkanVersionCode = version,
                 vulkanVersionLabel = label,
-                vulkan11Available = major > 1 || (major == 1 && minor >= 1)
+                vulkan11Available = supportsVulkan11(version)
             )
+        }
+
+        /** Android encodes Vulkan API version as major[31:22], minor[21:12], patch[11:0]. */
+        fun supportsVulkan11(encodedVersion: Int): Boolean {
+            if (encodedVersion <= 0) return false
+            val major = (encodedVersion ushr 22) and 0x3ff
+            val minor = (encodedVersion ushr 12) and 0x3ff
+            return major > 1 || (major == 1 && minor >= 1)
         }
     }
 }

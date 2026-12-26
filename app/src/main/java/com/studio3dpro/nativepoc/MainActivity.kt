@@ -112,7 +112,6 @@ private enum class EditorSection(val title: String, val symbol: String) {
 }
 
 @Composable
-@Composable
 fun FilamentEditorContent() {
     val context = LocalContext.current
     val capabilities = remember(context) {
@@ -121,6 +120,7 @@ fun FilamentEditorContent() {
     StudioEditorScreen(capabilities = capabilities)
 }
 
+@Composable
 private fun StudioEditorScreen(capabilities: RendererCapabilities) {
     var backend by remember { mutableStateOf(RendererBackend.OPENGL) }
     var lightingPreset by remember { mutableStateOf(LightingPreset.STUDIO) }

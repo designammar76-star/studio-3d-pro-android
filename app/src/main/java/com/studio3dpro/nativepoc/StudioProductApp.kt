@@ -271,7 +271,7 @@ private fun EditorScreen(onOpen: (ProductPage) -> Unit) {
 
 @Composable
 private fun QuickAction(title: String, glyph: String, onClick: () -> Unit) {
-    Surface(Modifier.weight(1f).clickable(onClick = onClick), color = StudioPalette.surface, shape = RoundedCornerShape(12.dp), border = androidx.compose.foundation.BorderStroke(1.dp, StudioPalette.line)) {
+    Surface(Modifier.width(100.dp).clickable(onClick = onClick), color = StudioPalette.surface, shape = RoundedCornerShape(12.dp), border = androidx.compose.foundation.BorderStroke(1.dp, StudioPalette.line)) {
         Column(Modifier.padding(vertical = 11.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Text(glyph, color = StudioPalette.red, fontSize = 18.sp)
             Text(title, color = StudioPalette.text, fontSize = 10.sp)

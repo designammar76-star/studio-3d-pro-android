@@ -70,3 +70,33 @@ The first successful build is recorded at [run 51997606357](https://github.com/d
 The artifact was downloaded and independently inspected in the current session: ZIP integrity passed; the APK contains `libfilament-jni.so`, `libfilament-utils-jni.so` and `libgltfio-jni.so` under `arm64-v8a`, plus the reference GLB and HDR assets. The artifact contents are not a physical-device runtime test.
 
 Filament 1.82.0 emitted a deprecation warning for the former `ColorGrading.Builder.toneMapping(ToneMapping.ACES)` API. This E1 update migrates to `ToneMapper.ACES` and uses the HIGH 32-bit LUT quality mode. The current commit must pass CI again before this refinement is accepted.
+
+
+## 7. Native Android editor surface (E1 UI refinement)
+
+The renderer evaluation screen was reshaped to follow the approved Studio 3D Pro mobile visual reference: charcoal surfaces, red interaction accent, Arabic RTL layout, a full-size 3D viewport, a compact contextual control deck and native bottom navigation. The long vertically-scrolling diagnostic-card layout was removed.
+
+This screen is implemented with:
+- `ComponentActivity` and Kotlin `setContent`.
+- Jetpack Compose Material 3 `Scaffold`, `NavigationBar`, `NavigationBarItem`, `Surface`, `DropdownMenu` and `Slider`.
+- An explicit Arabic `LayoutDirection.Rtl`.
+- Android `AndroidView` hosting the renderer's `SurfaceView`, backed by Filament's Android/JNI libraries.
+
+There is no `WebView`, HTML page, JavaScript runtime or Capacitor shell in this application. The interface is compiled into the Android APK as native Android UI; the 3D viewport is an Android surface rendered by Filament.
+
+The visible E1 controls are limited to functions that exist in this evaluation prototype: scene inspection gestures, four lighting presets, HDR intensity/rotation, exposure/contrast/saturation/white-balance controls, and OpenGL ES/Vulkan backend selection with a Vulkan capability preflight. Product actions such as project creation, undo/redo, saving, importing/exporting and material editing are not fabricated as working buttons in this renderer lab; they remain separate product implementation requirements in the feature inventory/parity matrix.
+
+## 8. Latest native UI build evidence
+
+- Workflow: [Build Native Renderer Evaluation APK — run 52000465031](https://github.com/designammar76-star/studio-3d-pro-android/actions/runs/52000465031).
+- Source commit: `d478145b0cce083d1867e63e59cbcb2f720194e0`.
+- Result: successful.
+- Unit tests: 5 passed, 0 failures, 0 errors, 0 skipped.
+- APK packaging/signature/ABI/asset validation: passed.
+- APK size: 18,682,365 bytes (17.82 MiB).
+- APK SHA-256: `d1c4e03ae906b7894742a842857b88eb8dc00d2e09f94246df2b41b1638c0490`.
+- GitHub artifact ID: `17932732087`; artifact ZIP SHA-256: `82d0622013df05c96e4b499aabe9e576465d48b4fe4e1ad716f97e4ed892a27b`.
+
+The APK artifact was downloaded in the current session and independently checked: ZIP integrity passed, APK ZIP integrity passed, and the archive contains only arm64 native renderer libraries plus the reference GLB/HDR assets. The workflow also verified its Android package identity and APK signature.
+
+**Remaining runtime gate:** no physical-device execution or screenshot capture has yet been performed. The CI build and JVM tests do not establish rendering quality, GPU stability, Vulkan viability, thermal behavior or sustained performance on the target phone. No production engine decision is made by this E1 evidence.

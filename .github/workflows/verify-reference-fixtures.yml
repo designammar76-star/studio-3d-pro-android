@@ -1,0 +1,45 @@
+name: Verify Native Renderer Reference Fixtures
+
+on:
+  push:
+    branches:
+      - "work/e0-reference-audit"
+      - "work/**"
+      - "feat/**"
+    paths:
+      - "tools/fixtures/**"
+      - ".github/workflows/verify-reference-fixtures.yml"
+  pull_request:
+    paths:
+      - "tools/fixtures/**"
+      - ".github/workflows/verify-reference-fixtures.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  generate-and-verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Generate and verify deterministic fixtures
+        run: |
+          python tools/fixtures/generate_reference_fixtures.py \
+            --output "${RUNNER_TEMP}/studio3d-reference-fixtures" \
+            --verify
+
+      - name: Upload reference fixture corpus
+        uses: actions/upload-artifact@v4
+        with:
+          name: studio3d-native-renderer-reference-fixtures
+          path: ${{ runner.temp }}/studio3d-reference-fixtures/
+          if-no-files-found: error
+          retention-days: 30

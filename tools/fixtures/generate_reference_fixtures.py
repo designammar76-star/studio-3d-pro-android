@@ -1,0 +1,414 @@
+#!/usr/bin/env python3
+"""Generate deterministic, synthetic Studio 3D Pro renderer/reference fixtures.
+
+Uses only the Python standard library. The output is test data, not application
+runtime code. Run:
+  python tools/fixtures/generate_reference_fixtures.py --output testdata/renderer-reference --verify
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import math
+import struct
+import tempfile
+import zipfile
+import zlib
+from pathlib import Path
+
+
+def png_chunk(kind: bytes, payload: bytes) -> bytes:
+    return (struct.pack(">I", len(payload)) + kind + payload
+            + struct.pack(">I", zlib.crc32(kind + payload) & 0xFFFFFFFF))
+
+
+def make_png(width: int = 64, height: int = 32) -> bytes:
+    rows = []
+    for y in range(height):
+        row = bytearray([0])
+        for x in range(width):
+            checker = ((x // 8) + (y // 8)) % 2
+            row.extend((
+                int(24 + 190 * x / max(1, width - 1)),
+                int(32 + 160 * y / max(1, height - 1)),
+                210 if checker else 80,
+                255,
+            ))
+        rows.append(bytes(row))
+    raw = b"".join(rows)
+    header = struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)
+    return (b"\x89PNG\r\n\x1a\n" + png_chunk(b"IHDR", header)
+            + png_chunk(b"IDAT", zlib.compress(raw, 9))
+            + png_chunk(b"IEND", b""))
+
+
+def make_glb(texture_png: bytes) -> bytes:
+    longitude, latitude = 24, 12
+    positions: list[tuple[float, float, float]] = []
+    normals: list[tuple[float, float, float]] = []
+    texcoords: list[tuple[float, float]] = []
+    indices: list[int] = []
+
+    for row in range(latitude + 1):
+        theta = math.pi * row / latitude
+        for col in range(longitude + 1):
+            phi = 2.0 * math.pi * col / longitude
+            x = math.sin(theta) * math.cos(phi)
+            y = math.cos(theta)
+            z = math.sin(theta) * math.sin(phi)
+            positions.append((x, y, z))
+            normals.append((x, y, z))
+            texcoords.append((col / longitude, 1.0 - row / latitude))
+
+    for row in range(latitude):
+        for col in range(longitude):
+            a = row * (longitude + 1) + col
+            b = a + longitude + 1
+            if row != 0:
+                indices.extend((a, b, a + 1))
+            if row != latitude - 1:
+                indices.extend((a + 1, b, b + 1))
+
+    binary = bytearray()
+    views = []
+
+    def append_view(payload: bytes, target: int | None = None) -> int:
+        while len(binary) % 4:
+            binary.append(0)
+        offset = len(binary)
+        binary.extend(payload)
+        view = {"buffer": 0, "byteOffset": offset, "byteLength": len(payload)}
+        if target is not None:
+            view["target"] = target
+        views.append(view)
+        return len(views) - 1
+
+    pos_view = append_view(b"".join(struct.pack("<3f", *v) for v in positions), 34962)
+    nrm_view = append_view(b"".join(struct.pack("<3f", *v) for v in normals), 34962)
+    uv_view = append_view(b"".join(struct.pack("<2f", *v) for v in texcoords), 34962)
+    idx_view = append_view(struct.pack("<" + "H" * len(indices), *indices), 34963)
+    image_view = append_view(texture_png)
+
+    accessors = [
+        {"bufferView": pos_view, "componentType": 5126, "count": len(positions),
+         "type": "VEC3", "min": [-1.0, -1.0, -1.0], "max": [1.0, 1.0, 1.0]},
+        {"bufferView": nrm_view, "componentType": 5126, "count": len(normals), "type": "VEC3"},
+        {"bufferView": uv_view, "componentType": 5126, "count": len(texcoords), "type": "VEC2"},
+        {"bufferView": idx_view, "componentType": 5123, "count": len(indices), "type": "SCALAR",
+         "min": [min(indices)], "max": [max(indices)]},
+    ]
+
+    gltf = {
+        "asset": {"version": "2.0", "generator": "Studio 3D Pro synthetic fixture generator"},
+        "scene": 0,
+        "scenes": [{"nodes": [0]}],
+        "nodes": [{"mesh": 0, "name": "Reference PBR Sphere"}],
+        "meshes": [{"name": "Reference PBR Sphere", "primitives": [{
+            "attributes": {"POSITION": 0, "NORMAL": 1, "TEXCOORD_0": 2},
+            "indices": 3, "material": 0
+        }]}],
+        "materials": [{"name": "Metallic Reference", "pbrMetallicRoughness": {
+            "baseColorFactor": [0.82, 0.88, 1.0, 1.0],
+            "baseColorTexture": {"index": 0},
+            "metallicFactor": 0.72,
+            "roughnessFactor": 0.28
+        }}],
+        "textures": [{"sampler": 0, "source": 0}],
+        "samplers": [{"magFilter": 9729, "minFilter": 9987,
+                      "wrapS": 10497, "wrapT": 10497}],
+        "images": [{"bufferView": image_view, "mimeType": "image/png",
+                    "name": "Reference Checker"}],
+        "bufferViews": views,
+        "accessors": accessors,
+        "buffers": [{"byteLength": len(binary)}]
+    }
+    json_bytes = json.dumps(gltf, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    json_bytes += b" " * ((4 - len(json_bytes) % 4) % 4)
+    bin_bytes = bytes(binary) + b"\x00" * ((4 - len(binary) % 4) % 4)
+    total_length = 12 + 8 + len(json_bytes) + 8 + len(bin_bytes)
+    return (struct.pack("<4sII", b"glTF", 2, total_length)
+            + struct.pack("<I4s", len(json_bytes), b"JSON") + json_bytes
+            + struct.pack("<I4s", len(bin_bytes), b"BIN\x00") + bin_bytes)
+
+
+def make_obj() -> tuple[bytes, bytes]:
+    mtl = b"""newmtl ReferenceMetal
+Ka 0.05 0.05 0.05
+Kd 0.82 0.88 1.00
+Ks 0.90 0.90 0.90
+Ns 180
+illum 2
+map_Kd studio_checker.png
+"""
+    obj = b"""# Synthetic UV-mapped reference quad; original project test data.
+mtllib reference.obj.mtl
+o ReferencePanel
+v -1.0 -1.0 0.0
+v  1.0 -1.0 0.0
+v  1.0  1.0 0.0
+v -1.0  1.0 0.0
+vt 0.0 0.0
+vt 1.0 0.0
+vt 1.0 1.0
+vt 0.0 1.0
+vn 0.0 0.0 1.0
+usemtl ReferenceMetal
+f 1/1/1 2/2/1 3/3/1 4/4/1
+"""
+    return obj, mtl
+
+
+def make_stl() -> tuple[bytes, bytes]:
+    vertices = ((0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0))
+    normal = (0.0, 0.0, 1.0)
+    ascii_data = (
+        "solid studio_reference\n"
+        " facet normal 0 0 1\n"
+        "  outer loop\n"
+        "   vertex 0 0 0\n"
+        "   vertex 1 0 0\n"
+        "   vertex 0 1 0\n"
+        "  endloop\n"
+        " endfacet\n"
+        "endsolid studio_reference\n"
+    ).encode("ascii")
+    header = b"Studio 3D Pro deterministic binary STL fixture".ljust(80, b"\x00")
+    binary_data = header + struct.pack("<I", 1)
+    binary_data += struct.pack("<12fH", *(normal + vertices[0] + vertices[1] + vertices[2]), 0)
+    return ascii_data, binary_data
+
+
+def make_fbx_ascii() -> bytes:
+    return b"""; FBX 7.4.0 project file - synthetic triangle reference fixture
+FBXHeaderExtension:  {
+    FBXHeaderVersion: 1003
+    FBXVersion: 7400
+    Creator: "Studio 3D Pro fixture generator"
+}
+GlobalSettings:  {
+    Version: 1000
+    Properties70:  {
+        P: "UpAxis", "int", "Integer", "",1
+        P: "UpAxisSign", "int", "Integer", "",1
+        P: "FrontAxis", "int", "Integer", "",2
+        P: "FrontAxisSign", "int", "Integer", "",1
+        P: "CoordAxis", "int", "Integer", "",0
+        P: "CoordAxisSign", "int", "Integer", "",1
+        P: "UnitScaleFactor", "double", "Number", "",1
+    }
+}
+Definitions:  {
+    Version: 100
+    Count: 2
+    ObjectType: "Geometry" { Count: 1 }
+    ObjectType: "Model" { Count: 1 }
+}
+Objects:  {
+    Geometry: 1001, "Geometry::ReferenceTriangle", "Mesh" {
+        GeometryVersion: 124
+        Vertices: *9 {
+            a: 0,0,0,1,0,0,0,1,0
+        }
+        PolygonVertexIndex: *3 {
+            a: 0,1,-3
+        }
+    }
+    Model: 1002, "Model::ReferenceTriangle", "Mesh" {
+        Version: 232
+        Shading: T
+        Culling: "CullingOff"
+    }
+}
+Connections:  {
+    C: "OO",1001,1002
+    C: "OO",1002,0
+}
+"""
+
+
+def rgbe(red: float, green: float, blue: float) -> tuple[int, int, int, int]:
+    maximum = max(red, green, blue)
+    if maximum < 1.0e-32:
+        return (0, 0, 0, 0)
+    mantissa, exponent = math.frexp(maximum)
+    scale = mantissa * 256.0 / maximum
+    return (min(255, int(red * scale)), min(255, int(green * scale)),
+            min(255, int(blue * scale)), max(0, min(255, exponent + 128)))
+
+
+def make_hdr(width: int = 16, height: int = 8) -> bytes:
+    header = b"#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 8 +X 16\n"
+    output = bytearray(header)
+    for y in range(height):
+        pixels = []
+        for x in range(width):
+            horizon = 0.4 + 1.2 * (1.0 - y / max(1, height - 1))
+            warm = x / max(1, width - 1)
+            pixels.append(rgbe(horizon * (0.7 + 0.5 * warm),
+                               horizon * (0.75 + 0.15 * (1.0 - warm)),
+                               horizon * (0.9 + 0.35 * (1.0 - warm))))
+        output.extend((2, 2, (width >> 8) & 255, width & 255))
+        for channel in range(4):
+            values = [pixel[channel] for pixel in pixels]
+            output.append(len(values))  # Radiance literal packet, 1..128 samples.
+            output.extend(values)
+    return bytes(output)
+
+
+def sha256(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def write_fixtures(output: Path) -> dict:
+    output.mkdir(parents=True, exist_ok=True)
+    texture = make_png()
+    glb = make_glb(texture)
+    obj, mtl = make_obj()
+    stl_ascii, stl_binary = make_stl()
+    hdr = make_hdr()
+
+    files = {
+        "studio_checker.png": texture,
+        "reference_sphere.glb": glb,
+        "reference.obj": obj,
+        "reference.obj.mtl": mtl,
+        "reference_ascii.stl": stl_ascii,
+        "reference_binary.stl": stl_binary,
+        "reference_ascii.fbx": make_fbx_ascii(),
+        "studio_environment.hdr": hdr,
+    }
+    for name, data in files.items():
+        (output / name).write_bytes(data)
+
+    asset_rows = [
+        {"id": "model-reference-sphere", "kind": "model", "path": "assets/reference_sphere.glb",
+         "sha256": sha256(glb), "sizeBytes": len(glb)},
+        {"id": "texture-checker", "kind": "texture", "path": "assets/studio_checker.png",
+         "sha256": sha256(texture), "sizeBytes": len(texture)},
+        {"id": "environment-studio", "kind": "environment", "path": "assets/studio_environment.hdr",
+         "sha256": sha256(hdr), "sizeBytes": len(hdr)},
+    ]
+    manifest = {
+        "format": "Studio3DProject",
+        "schemaVersion": 1,
+        "projectId": "synthetic-render-reference",
+        "assets": asset_rows,
+        "license": "CC0-1.0; original synthetic test data generated by this project"
+    }
+    scene = {
+        "schemaVersion": 1,
+        "entities": [{
+            "id": "reference-sphere", "name": "Reference PBR Sphere",
+            "modelAssetId": "model-reference-sphere",
+            "transform": {"position": [0, 0, 0], "rotation": [0, 0, 0], "scale": [1, 1, 1]},
+            "materialOverrides": {"metallic": 0.72, "roughness": 0.28}
+        }],
+        "lighting": {"preset": "studio", "environmentAssetId": "environment-studio",
+                     "environmentIntensity": 1.0, "environmentRotation": 0.0},
+        "camera": {"position": [3.2, 2.2, 4.0], "target": [0, 0, 0], "fovDegrees": 45}
+    }
+    (output / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    (output / "scene.json").write_text(json.dumps(scene, indent=2) + "\n", encoding="utf-8")
+
+    bundle_path = output / "reference_project.s3d"
+    with zipfile.ZipFile(bundle_path, "w", compression=zipfile.ZIP_DEFLATED) as bundle:
+        bundle.writestr("manifest.json", json.dumps(manifest, separators=(",", ":")))
+        bundle.writestr("scene.json", json.dumps(scene, separators=(",", ":")))
+        bundle.writestr("assets/reference_sphere.glb", glb)
+        bundle.writestr("assets/studio_checker.png", texture)
+        bundle.writestr("assets/studio_environment.hdr", hdr)
+
+    sums = []
+    for path in sorted(p for p in output.iterdir() if p.is_file() and p.name != "SHA256SUMS"):
+        sums.append(f"{sha256(path.read_bytes())}  {path.name}")
+    (output / "SHA256SUMS").write_text("\n".join(sums) + "\n", encoding="ascii")
+
+    return {"files": len(files) + 3, "asset_rows": len(asset_rows), "output": str(output)}
+
+
+def verify_fixtures(output: Path) -> None:
+    required = {
+        "studio_checker.png", "reference_sphere.glb", "reference.obj",
+        "reference.obj.mtl", "reference_ascii.stl", "reference_binary.stl",
+        "reference_ascii.fbx", "studio_environment.hdr", "manifest.json",
+        "scene.json", "reference_project.s3d", "SHA256SUMS"
+    }
+    missing = sorted(name for name in required if not (output / name).is_file())
+    if missing:
+        raise AssertionError(f"Missing fixtures: {missing}")
+
+    png = (output / "studio_checker.png").read_bytes()
+    if not png.startswith(b"\x89PNG\r\n\x1a\n"):
+        raise AssertionError("PNG signature invalid")
+
+    glb = (output / "reference_sphere.glb").read_bytes()
+    if len(glb) < 20:
+        raise AssertionError("GLB is unexpectedly small")
+    magic, version, total = struct.unpack_from("<4sII", glb, 0)
+    if magic != b"glTF" or version != 2 or total != len(glb):
+        raise AssertionError("GLB header/length invalid")
+    json_length, json_type = struct.unpack_from("<I4s", glb, 12)
+    if json_type != b"JSON":
+        raise AssertionError("GLB JSON chunk missing")
+    gltf = json.loads(glb[20:20 + json_length].decode("utf-8"))
+    if len(gltf.get("accessors", [])) < 4 or not gltf.get("materials"):
+        raise AssertionError("GLB geometry/PBR material data missing")
+
+    binary_stl = (output / "reference_binary.stl").read_bytes()
+    if len(binary_stl) < 84:
+        raise AssertionError("Binary STL is truncated")
+    triangle_count = struct.unpack_from("<I", binary_stl, 80)[0]
+    if len(binary_stl) != 84 + triangle_count * 50 or triangle_count != 1:
+        raise AssertionError("Binary STL triangle count/length invalid")
+    if not (output / "reference_ascii.stl").read_text(encoding="ascii").startswith("solid "):
+        raise AssertionError("ASCII STL header invalid")
+
+    fbx = (output / "reference_ascii.fbx").read_text(encoding="ascii")
+    if "FBXVersion: 7400" not in fbx or "Geometry::ReferenceTriangle" not in fbx:
+        raise AssertionError("ASCII FBX fixture missing version/geometry")
+
+    hdr = (output / "studio_environment.hdr").read_bytes()
+    if not hdr.startswith(b"#?RADIANCE") or b"-Y 8 +X 16" not in hdr[:128]:
+        raise AssertionError("Radiance HDR header/resolution invalid")
+
+    with zipfile.ZipFile(output / "reference_project.s3d") as bundle:
+        if bundle.testzip() is not None:
+            raise AssertionError("Project bundle ZIP integrity check failed")
+        names = set(bundle.namelist())
+        expected = {"manifest.json", "scene.json", "assets/reference_sphere.glb",
+                    "assets/studio_checker.png", "assets/studio_environment.hdr"}
+        if not expected.issubset(names):
+            raise AssertionError("Project bundle is missing expected content")
+        inner_manifest = json.loads(bundle.read("manifest.json").decode("utf-8"))
+        for asset in inner_manifest["assets"]:
+            payload = bundle.read(asset["path"])
+            if len(payload) != asset["sizeBytes"] or sha256(payload) != asset["sha256"]:
+                raise AssertionError(f"Embedded asset integrity mismatch: {asset['path']}")
+
+    for line in (output / "SHA256SUMS").read_text(encoding="ascii").splitlines():
+        digest, name = line.split("  ", 1)
+        if sha256((output / name).read_bytes()) != digest:
+            raise AssertionError(f"SHA-256 mismatch: {name}")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output", type=Path, default=Path("testdata/renderer-reference"))
+    parser.add_argument("--verify", action="store_true", help="Generate and validate all fixtures")
+    args = parser.parse_args()
+
+    if args.verify:
+        write_fixtures(args.output)
+        verify_fixtures(args.output)
+        print(f"PASS: generated and verified renderer fixtures in {args.output}")
+        print("Formats: GLB, OBJ/MTL, ASCII STL, binary STL, ASCII FBX, Radiance HDR, PNG, S3D ZIP")
+        print("Integrity: embedded asset SHA-256 and external SHA256SUMS verified")
+    else:
+        summary = write_fixtures(args.output)
+        print(json.dumps(summary, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

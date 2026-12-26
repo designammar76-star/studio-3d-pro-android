@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - "work/e1-renderer-evaluation"
+      - "work/product-ui-foundation"
     paths:
       - "app/**"
       - "tools/fixtures/**"
@@ -161,7 +162,7 @@ jobs:
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: studio3d-e1-renderer-lab-arm64-debug
+          name: studio3d-native-android-arm64-debug
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14

@@ -327,13 +327,15 @@ def write_fixtures(output: Path) -> dict:
     return {"files": len(files) + 3, "asset_rows": len(asset_rows), "output": str(output)}
 
 
-def verify_fixtures(output: Path) -> None:
+def verify_fixtures(output: Path, require_binary_fbx: bool = False) -> None:
     required = {
         "studio_checker.png", "reference_sphere.glb", "reference.obj",
         "reference.obj.mtl", "reference_ascii.stl", "reference_binary.stl",
         "reference_ascii.fbx", "studio_environment.hdr", "manifest.json",
         "scene.json", "reference_project.s3d", "SHA256SUMS"
     }
+    if require_binary_fbx:
+        required.add("reference_binary.fbx")
     missing = sorted(name for name in required if not (output / name).is_file())
     if missing:
         raise AssertionError(f"Missing fixtures: {missing}")
@@ -368,6 +370,17 @@ def verify_fixtures(output: Path) -> None:
     if "FBXVersion: 7400" not in fbx or "Geometry::ReferenceTriangle" not in fbx:
         raise AssertionError("ASCII FBX fixture missing version/geometry")
 
+    if require_binary_fbx:
+        binary_fbx = (output / "reference_binary.fbx").read_bytes()
+        binary_signature = b"Kaydara FBX Binary  \x00\x1a\x00"
+        if not binary_fbx.startswith(binary_signature):
+            raise AssertionError("Binary FBX signature invalid")
+        if len(binary_fbx) < 27:
+            raise AssertionError("Binary FBX file is truncated")
+        binary_version = struct.unpack_from("<I", binary_fbx, 23)[0]
+        if binary_version != 7400:
+            raise AssertionError(f"Expected binary FBX 7400, received {binary_version}")
+
     hdr = (output / "studio_environment.hdr").read_bytes()
     if not hdr.startswith(b"#?RADIANCE") or b"-Y 8 +X 16" not in hdr[:128]:
         raise AssertionError("Radiance HDR header/resolution invalid")
@@ -396,13 +409,17 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=Path("testdata/renderer-reference"))
     parser.add_argument("--verify", action="store_true", help="Generate and validate all fixtures")
+    parser.add_argument("--require-binary-fbx", action="store_true", help="Require Blender-generated binary FBX 7.4 fixture")
     args = parser.parse_args()
 
     if args.verify:
         write_fixtures(args.output)
-        verify_fixtures(args.output)
+        verify_fixtures(args.output, require_binary_fbx=args.require_binary_fbx)
         print(f"PASS: generated and verified renderer fixtures in {args.output}")
-        print("Formats: GLB, OBJ/MTL, ASCII STL, binary STL, ASCII FBX, Radiance HDR, PNG, S3D ZIP")
+        formats = "GLB, OBJ/MTL, ASCII STL, binary STL, ASCII FBX, Radiance HDR, PNG, S3D ZIP"
+        if args.require_binary_fbx:
+            formats += ", binary FBX 7.4"
+        print(f"Formats: {formats}")
         print("Integrity: embedded asset SHA-256 and external SHA256SUMS verified")
     else:
         summary = write_fixtures(args.output)

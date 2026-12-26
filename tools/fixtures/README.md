@@ -1,23 +1,26 @@
 # Native renderer reference fixtures
 
-This directory contains a deterministic, standard-library-only generator for small synthetic test assets used by the native rendering-engine evaluation.
+This directory contains deterministic generators for small synthetic test assets used by the native rendering-engine evaluation.
 
-## Generate and verify
+## Generate and verify the full fixture corpus
 
-```bash
-python tools/fixtures/generate_reference_fixtures.py \
-  --output testdata/renderer-reference \
-  --verify
-```
+Requires Python 3.12+ and Blender with its built-in FBX exporter:
 
-The generator writes a checker PNG, textured PBR GLB sphere, OBJ/MTL quad, ASCII and binary STL triangles, a minimal ASCII FBX 7.4 triangle, a small Radiance RGBE environment map, a sample scene/manifest, a ZIP-based `.s3d` bundle, and SHA-256 checksums.
+~~~bash
+OUT=testdata/renderer-reference
+python tools/fixtures/generate_reference_fixtures.py --output "$OUT"
+blender --background --python tools/fixtures/generate_binary_fbx_with_blender.py -- --output "$OUT/reference_binary.fbx"
+python tools/fixtures/generate_reference_fixtures.py --output "$OUT" --verify --require-binary-fbx
+~~~
 
-The files are intentionally small synthetic fixtures, not production assets. The GLB is the primary PBR/HDR test object; the HDR file is a controlled low-resolution environment for renderer smoke tests. Visual quality still requires a fixed camera/light setup and captured reference images on actual Android devices.
+The corpus includes a checker PNG, textured PBR GLB sphere, OBJ/MTL quad, ASCII and binary STL triangles, ASCII FBX 7.4, Blender-generated binary FBX 7.4, Radiance RGBE environment map, sample scene/manifest, ZIP-based `.s3d` bundle and SHA-256 checksums.
+
+The binary FBX fixture is generated from original procedural geometry and material values with Blender's bundled exporter. No upstream FBX sample asset is redistributed. The verifier checks the binary signature, FBX version, file length and SHA-256 manifest; the native import implementation must still parse the fixture in its own format-level tests.
 
 ## Provenance and limits
 
-All generated mesh, texture and environment values are original procedural test data created for this project and are dedicated to the public domain under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/legalcode).
+Generated mesh, texture and environment values are original procedural test data created for this project and are dedicated to the public domain under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/legalcode). Blender is used only as a fixture-generation tool in CI; it is not an application runtime dependency.
 
-The ASCII FBX is a minimal parser smoke fixture. It is not a broad FBX conformance corpus. A valid binary FBX fixture from a documented, legally redistributable source is still required before the FBX import parity gate can pass.
+These small files are parser/renderer fixtures, not production assets or a comprehensive format-conformance corpus. FBX importer acceptance still requires opening the fixtures in the eventual native implementation and checking geometry/material results.
 
 No V5 application code, build configuration, dependencies, workflows, secrets or generated application artifacts are copied by this fixture generator.

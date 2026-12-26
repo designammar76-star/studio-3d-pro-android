@@ -1,0 +1,436 @@
+package com.studio3dpro.nativepoc
+
+import android.content.Context
+import android.graphics.PixelFormat
+import android.util.Log
+import android.view.Choreographer
+import android.view.MotionEvent
+import android.view.SurfaceView
+import android.widget.FrameLayout
+import com.google.android.filament.ColorGrading
+import com.google.android.filament.Engine
+import com.google.android.filament.IndirectLight
+import com.google.android.filament.LightManager
+import com.google.android.filament.Skybox
+import com.google.android.filament.Texture
+import com.google.android.filament.View
+import com.google.android.filament.utils.HDRLoader
+import com.google.android.filament.utils.IBLPrefilterContext
+import com.google.android.filament.utils.ModelViewer
+import com.google.android.filament.utils.Utils
+import com.google.android.filament.EntityManager
+import java.nio.ByteBuffer
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
+
+class FilamentSurfaceView(
+    context: Context,
+    private val backend: RendererBackend,
+    initialLightingPreset: LightingPreset,
+    initialEnvironmentIntensity: Float,
+    initialEnvironmentRotation: Float,
+    initialGrade: GradeSettings,
+    initialGradeRevision: Int,
+    private val onMetrics: (FrameMetrics) -> Unit,
+    private val onStatus: (String) -> Unit
+) : FrameLayout(context) {
+
+    private val surfaceView = SurfaceView(context).apply {
+        setZOrderMediaOverlay(true)
+        holder.setFormat(PixelFormat.OPAQUE)
+        setOnTouchListener { _, event: MotionEvent ->
+            viewer?.onTouchEvent(event)
+            true
+        }
+    }
+
+    private var engine: Engine? = null
+    private var viewer: ModelViewer? = null
+    private var indirectLight: IndirectLight? = null
+    private var skybox: Skybox? = null
+    private var colorGrading: ColorGrading? = null
+    private var environmentCube: Texture? = null
+    private var reflectionCube: Texture? = null
+    private var environmentIntensity = initialEnvironmentIntensity
+    private var environmentRotation = initialEnvironmentRotation
+    private var appliedGradeRevision = Int.MIN_VALUE
+    private var running = false
+    private var disposed = false
+    private var firstFrameNanos = 0L
+    private var startNanos = System.nanoTime()
+    private var lastMetricsEmission = 0L
+    private var lastFrameNanos = 0L
+    private val frameIntervals = ArrayDeque<Float>()
+    private val customLightEntities = mutableListOf<Int>()
+    private var appliedPreset = initialLightingPreset
+
+    private val frameCallback = object : Choreographer.FrameCallback {
+        override fun doFrame(frameTimeNanos: Long) {
+            if (!running || disposed) return
+            Choreographer.getInstance().postFrameCallback(this)
+            val didRender = try {
+                viewer?.render(frameTimeNanos) == true
+            } catch (error: Throwable) {
+                Log.e(TAG, "Filament render loop failed", error)
+                onStatus("توقف العرض: ${error.message ?: error.javaClass.simpleName}")
+                false
+            }
+            if (didRender) {
+                if (firstFrameNanos == 0L) {
+                    firstFrameNanos = frameTimeNanos
+                    onStatus("تم رسم أول إطار — ${backend.label}")
+                }
+                if (lastFrameNanos != 0L) {
+                    val deltaMs = (frameTimeNanos - lastFrameNanos) / 1_000_000f
+                    if (deltaMs in 1f..500f) {
+                        if (frameIntervals.size >= 120) frameIntervals.removeFirst()
+                        frameIntervals.addLast(deltaMs)
+                    }
+                }
+                lastFrameNanos = frameTimeNanos
+            }
+            if (lastMetricsEmission == 0L || frameTimeNanos - lastMetricsEmission >= 1_000_000_000L) {
+                lastMetricsEmission = frameTimeNanos
+                emitMetrics(frameTimeNanos)
+            }
+        }
+    }
+
+    init {
+        addView(
+            surfaceView,
+            LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
+        )
+        initialiseRenderer(initialLightingPreset, initialGrade, initialGradeRevision)
+    }
+
+    private fun initialiseRenderer(
+        preset: LightingPreset,
+        grade: GradeSettings,
+        gradeRevision: Int
+    ) {
+        try {
+            Utils.init()
+            val selectedBackend = when (backend) {
+                RendererBackend.OPENGL -> Engine.Backend.OPENGL
+                RendererBackend.VULKAN -> Engine.Backend.VULKAN
+            }
+            val createdEngine = Engine.create(selectedBackend)
+            engine = createdEngine
+            val modelViewer = ModelViewer(surfaceView, engine = createdEngine)
+            viewer = modelViewer
+
+            configureView(modelViewer.view)
+            loadCalibrationModel(modelViewer)
+            createHdrEnvironment(createdEngine, modelViewer)
+            createAuxiliaryLights(createdEngine, modelViewer)
+            updateLighting(preset, environmentIntensity, environmentRotation)
+            updateColorGrade(grade, gradeRevision)
+            onStatus("تم إنشاء ${backend.label} — تحميل المشهد المرجعي")
+        } catch (error: Throwable) {
+            Log.e(TAG, "Renderer initialisation failed for ${backend.label}", error)
+            onStatus("تعذر إنشاء ${backend.label}: ${error.message ?: error.javaClass.simpleName}")
+        }
+    }
+
+    private fun configureView(view: View) {
+        view.renderQuality = view.renderQuality.apply {
+            hdrColorBuffer = View.QualityLevel.MEDIUM
+        }
+        view.multiSampleAntiAliasingOptions = view.multiSampleAntiAliasingOptions.apply {
+            enabled = true
+        }
+        view.antiAliasing = View.AntiAliasing.FXAA
+        view.ambientOcclusionOptions = view.ambientOcclusionOptions.apply {
+            enabled = true
+        }
+        view.bloomOptions = view.bloomOptions.apply {
+            enabled = true
+        }
+        view.isPostProcessingEnabled = true
+    }
+
+    private fun loadCalibrationModel(modelViewer: ModelViewer) {
+        val bytes = context.assets.open("reference_sphere.glb").use { it.readBytes() }
+        modelViewer.loadModelGlb(ByteBuffer.wrap(bytes))
+        modelViewer.transformToUnitCube()
+    }
+
+    private fun createHdrEnvironment(engine: Engine, modelViewer: ModelViewer) {
+        val hdrBytes = context.assets.open("studio_environment.hdr").use { it.readBytes() }
+        val equirectangular = HDRLoader.createTexture(engine, ByteBuffer.wrap(hdrBytes))
+            ?: throw IllegalStateException("HDRLoader could not decode studio_environment.hdr")
+
+        val context = IBLPrefilterContext(engine)
+        val converter = IBLPrefilterContext.EquirectangularToCubemap(context)
+        val cubemap = converter.run(equirectangular)
+        converter.destroy()
+
+        val filter = IBLPrefilterContext.SpecularFilter(context)
+        val reflections = filter.run(cubemap)
+        filter.destroy()
+        context.destroy()
+
+        engine.destroyTexture(equirectangular)
+        environmentCube = cubemap
+        reflectionCube = reflections
+
+        val newIndirectLight = IndirectLight.Builder()
+            .reflections(reflections)
+            .intensity(environmentIntensity)
+            .build(engine)
+        val newSkybox = Skybox.Builder()
+            .environment(cubemap)
+            .build(engine)
+
+        indirectLight = newIndirectLight
+        skybox = newSkybox
+        modelViewer.scene.indirectLight = newIndirectLight
+        modelViewer.scene.skybox = newSkybox
+        // ModelViewer owns and releases these two GPU textures during destroy().
+        modelViewer.indirectLightCubemap = reflections
+        modelViewer.skyboxCubemap = cubemap
+    }
+
+    private fun createAuxiliaryLights(engine: Engine, modelViewer: ModelViewer) {
+        val manager = engine.lightManager
+        val fill = EntityManager.get().create()
+        LightManager.Builder(LightManager.Type.DIRECTIONAL)
+            .color(0.62f, 0.68f, 0.78f)
+            .intensity(18_000f)
+            .direction(-0.7f, -0.5f, 0.4f)
+            .castShadows(false)
+            .build(engine, fill)
+        modelViewer.scene.addEntity(fill)
+        customLightEntities += fill
+
+        val rim = EntityManager.get().create()
+        LightManager.Builder(LightManager.Type.DIRECTIONAL)
+            .color(0.42f, 0.58f, 1.0f)
+            .intensity(12_000f)
+            .direction(0.8f, -0.2f, -0.6f)
+            .castShadows(false)
+            .build(engine, rim)
+        modelViewer.scene.addEntity(rim)
+        customLightEntities += rim
+
+        // Force resolution of the primary light instance now, so later updates use a valid handle.
+        manager.getInstance(modelViewer.light)
+    }
+
+    fun updateLighting(
+        preset: LightingPreset,
+        environmentIntensity: Float,
+        environmentRotationDegrees: Float
+    ) {
+        if (disposed) return
+        this.environmentIntensity = environmentIntensity.coerceIn(2_000f, 60_000f)
+        this.environmentRotation = environmentRotationDegrees.coerceIn(0f, 360f)
+        appliedPreset = preset
+
+        val currentEngine = engine ?: return
+        val modelViewer = viewer ?: return
+        val lightManager = currentEngine.lightManager
+
+        val key = when (preset) {
+            LightingPreset.STUDIO -> LightValues(
+                color = rgbHex(0xFFFFFF), intensity = 100_000f, direction = floatArrayOf(-0.48f, -0.72f, -0.50f)
+            )
+            LightingPreset.SUNSET -> LightValues(
+                color = rgbHex(0xFFB482), intensity = 120_000f, direction = floatArrayOf(-0.80f, -0.26f, -0.54f)
+            )
+            LightingPreset.SHOWROOM -> LightValues(
+                color = rgbHex(0xF8FAFC), intensity = 110_000f, direction = floatArrayOf(-0.24f, -0.90f, -0.36f)
+            )
+            LightingPreset.DRAMATIC -> LightValues(
+                color = rgbHex(0xFFF7ED), intensity = 135_000f, direction = floatArrayOf(0.70f, -0.62f, -0.35f)
+            )
+        }
+
+        val keyInstance = lightManager.getInstance(modelViewer.light)
+        if (keyInstance != 0) {
+            lightManager.setColor(keyInstance, key.color)
+            lightManager.setIntensity(keyInstance, key.intensity)
+            lightManager.setDirection(keyInstance, key.direction)
+        }
+
+        val fillInstance = customLightEntities.getOrNull(0)?.let(lightManager::getInstance) ?: 0
+        if (fillInstance != 0) {
+            val fillColor = if (preset == LightingPreset.SUNSET) rgbHex(0xFDA4AF) else rgbHex(0xF8FAFC)
+            lightManager.setColor(fillInstance, fillColor)
+            lightManager.setIntensity(fillInstance, if (preset == LightingPreset.DRAMATIC) 8_000f else 18_000f)
+        }
+
+        val rimInstance = customLightEntities.getOrNull(1)?.let(lightManager::getInstance) ?: 0
+        if (rimInstance != 0) {
+            val rimColor = when (preset) {
+                LightingPreset.SUNSET -> rgbHex(0xA78BFA)
+                LightingPreset.DRAMATIC -> rgbHex(0xF43F5E)
+                LightingPreset.SHOWROOM -> rgbHex(0xE2E8F0)
+                LightingPreset.STUDIO -> rgbHex(0x93C5FD)
+            }
+            lightManager.setColor(rimInstance, rimColor)
+            lightManager.setIntensity(rimInstance, when (preset) {
+                LightingPreset.DRAMATIC -> 24_000f
+                LightingPreset.SHOWROOM -> 18_000f
+                else -> 15_000f
+            })
+        }
+
+        indirectLight?.let { light ->
+            light.intensity = this.environmentIntensity
+            light.rotation = rotationY(this.environmentRotation)
+        }
+    }
+
+    fun updateColorGrade(settings: GradeSettings, revision: Int) {
+        if (disposed || revision == appliedGradeRevision) return
+        val currentEngine = engine ?: return
+        val currentViewer = viewer ?: return
+
+        try {
+            val next = ColorGrading.Builder()
+                .quality(ColorGrading.QualityLevel.MEDIUM)
+                .toneMapping(ColorGrading.ToneMapping.ACES)
+                .exposure(settings.exposure.coerceIn(-2f, 2f))
+                .contrast(settings.contrast.coerceIn(0.5f, 1.5f))
+                .saturation(settings.saturation.coerceIn(0f, 2f))
+                .whiteBalance(
+                    settings.temperature.coerceIn(-1f, 1f),
+                    settings.tint.coerceIn(-1f, 1f)
+                )
+                .gamutMapping(true)
+                .luminanceScaling(true)
+                .build(currentEngine)
+
+            val previous = colorGrading
+            currentViewer.view.colorGrading = next
+            colorGrading = next
+            if (previous != null) currentEngine.destroyColorGrading(previous)
+            appliedGradeRevision = revision
+            onStatus("تدرج اللون فعال — ACES / HDR")
+        } catch (error: Throwable) {
+            Log.e(TAG, "Color grading update failed", error)
+            onStatus("تعذر تحديث اللون: ${error.message ?: error.javaClass.simpleName}")
+        }
+    }
+
+    private fun emitMetrics(frameTimeNanos: Long) {
+        val values = frameIntervals.toList()
+        if (values.isEmpty()) {
+            onMetrics(FrameMetrics.EMPTY)
+            return
+        }
+        val sorted = values.sorted()
+        val mean = values.average().toFloat()
+        val p95Index = ((sorted.size - 1) * 0.95f).toInt().coerceIn(0, sorted.lastIndex)
+        val firstFrameMs = if (firstFrameNanos == 0L) 0f else (firstFrameNanos - startNanos) / 1_000_000f
+        onMetrics(
+            FrameMetrics(
+                fps = if (mean > 0f) 1_000f / mean else 0f,
+                p95FrameMs = sorted[p95Index],
+                firstFrameMs = firstFrameMs
+            )
+        )
+    }
+
+    private fun rgbHex(hex: Int): FloatArray {
+        fun linear(channel: Int): Float {
+            val value = channel / 255f
+            return if (value <= 0.04045f) value / 12.92f else Math.pow(((value + 0.055f) / 1.055f).toDouble(), 2.4).toFloat()
+        }
+        return floatArrayOf(
+            linear((hex shr 16) and 0xff),
+            linear((hex shr 8) and 0xff),
+            linear(hex and 0xff)
+        )
+    }
+
+    private fun rotationY(degrees: Float): FloatArray {
+        val radians = degrees * (PI.toFloat() / 180f)
+        val c = cos(radians)
+        val s = sin(radians)
+        return floatArrayOf(c, 0f, -s, 0f, 1f, 0f, s, 0f, c)
+    }
+
+    fun resumeRendering() {
+        if (disposed || running) return
+        running = true
+        Choreographer.getInstance().removeFrameCallback(frameCallback)
+        Choreographer.getInstance().postFrameCallback(frameCallback)
+    }
+
+    fun pauseRendering() {
+        if (!running) return
+        running = false
+        Choreographer.getInstance().removeFrameCallback(frameCallback)
+        try {
+            engine?.flushAndWait()
+        } catch (error: Throwable) {
+            Log.w(TAG, "Flush on pause failed", error)
+        }
+    }
+
+    fun dispose() {
+        if (disposed) return
+        disposed = true
+        running = false
+        Choreographer.getInstance().removeFrameCallback(frameCallback)
+        surfaceView.setOnTouchListener(null)
+
+        val currentEngine = engine
+        val currentViewer = viewer
+        if (currentEngine != null && currentViewer != null) {
+            try {
+                currentViewer.view.colorGrading = null
+                colorGrading?.let(currentEngine::destroyColorGrading)
+                colorGrading = null
+
+                currentViewer.scene.indirectLight = null
+                indirectLight?.let(currentEngine::destroyIndirectLight)
+                indirectLight = null
+
+                currentViewer.scene.skybox = null
+                skybox?.let(currentEngine::destroySkybox)
+                skybox = null
+
+                customLightEntities.forEach { entity ->
+                    currentViewer.scene.removeEntity(entity)
+                    currentEngine.destroyEntity(entity)
+                    EntityManager.get().destroy(entity)
+                }
+                customLightEntities.clear()
+
+                // ModelViewer owns reflectionCube/environmentCube and releases them in destroy().
+                currentViewer.destroy()
+            } catch (error: Throwable) {
+                Log.e(TAG, "Renderer cleanup failed", error)
+                try { currentViewer.destroy() } catch (_: Throwable) { }
+            }
+        }
+
+        viewer = null
+        engine = null
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        resumeRendering()
+    }
+
+    override fun onDetachedFromWindow() {
+        pauseRendering()
+        super.onDetachedFromWindow()
+    }
+
+    private data class LightValues(
+        val color: FloatArray,
+        val intensity: Float,
+        val direction: FloatArray
+    )
+
+    companion object {
+        private const val TAG = "Studio3DRenderer"
+    }
+}

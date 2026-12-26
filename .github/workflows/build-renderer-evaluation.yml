@@ -1,0 +1,78 @@
+name: Build Native Renderer Evaluation APK
+
+on:
+  push:
+    branches:
+      - "work/e1-renderer-evaluation"
+    paths:
+      - "app/**"
+      - "tools/fixtures/**"
+      - "settings.gradle.kts"
+      - "build.gradle.kts"
+      - "gradle.properties"
+      - ".github/workflows/build-renderer-evaluation.yml"
+  pull_request:
+    paths:
+      - "app/**"
+      - "tools/fixtures/**"
+      - "settings.gradle.kts"
+      - "build.gradle.kts"
+      - "gradle.properties"
+      - ".github/workflows/build-renderer-evaluation.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install Gradle 9.6.0
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 3 https://services.gradle.org/distributions/gradle-9.6.0-bin.zip --output "$RUNNER_TEMP/gradle.zip"
+          unzip -q "$RUNNER_TEMP/gradle.zip" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/gradle-9.6.0/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/gradle-9.6.0/bin/gradle" --version
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK components
+        run: |
+          sdkmanager "platforms;android-36" "build-tools;36.0.0" "platform-tools"
+
+      - name: Generate deterministic renderer test assets
+        run: |
+          python3 tools/fixtures/generate_reference_fixtures.py \
+            --output "$RUNNER_TEMP/studio3d-reference-fixtures"
+          mkdir -p app/src/main/assets
+          cp "$RUNNER_TEMP/studio3d-reference-fixtures/reference_sphere.glb" app/src/main/assets/
+          cp "$RUNNER_TEMP/studio3d-reference-fixtures/studio_environment.hdr" app/src/main/assets/
+
+      - name: Run unit tests and assemble debug APK
+        run: |
+          gradle --no-daemon :app:testDebugUnitTest :app:assembleDebug --stacktrace
+
+      - name: Report APK size
+        run: |
+          ls -lh app/build/outputs/apk/debug/app-debug.apk
+          sha256sum app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: studio3d-e1-renderer-lab-arm64-debug
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14

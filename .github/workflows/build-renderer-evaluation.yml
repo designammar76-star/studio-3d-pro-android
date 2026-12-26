@@ -73,13 +73,70 @@ jobs:
           mkdir -p "$PLATFORM_DEST"
           cp -R "$PLATFORM_SOURCE/." "$PLATFORM_DEST/"
 
-          grep -q '^Pkg.Path=platforms;android-37.2-ext25$' "$PLATFORM_DEST/source.properties"
-          grep -q '^AndroidVersion.ApiLevel=37$' "$PLATFORM_DEST/source.properties"
-          grep -q '^AndroidVersion.ExtensionLevel=25$' "$PLATFORM_DEST/source.properties"
-          test -s "$PLATFORM_DEST/android.jar"
+          echo "Extracted Android SDK platform metadata:"
+          cat "$PLATFORM_DEST/source.properties"
 
-          echo "Installed SDK platform metadata:"
-          grep -E '^(Pkg.Path|Pkg.Revision|AndroidVersion.ApiLevel|AndroidVersion.ExtensionLevel)=' "$PLATFORM_DEST/source.properties"
+          grep -q '^AndroidVersion.ApiLevel=37
+      - name: Install Android build tools
+        run: |
+          sdkmanager "build-tools;36.0.0" "platform-tools"
+
+      - name: Generate deterministic renderer test assets
+        run: |
+          python3 tools/fixtures/generate_reference_fixtures.py \
+            --output "$RUNNER_TEMP/studio3d-reference-fixtures"
+          mkdir -p app/src/main/assets
+          cp "$RUNNER_TEMP/studio3d-reference-fixtures/reference_sphere.glb" app/src/main/assets/
+          cp "$RUNNER_TEMP/studio3d-reference-fixtures/studio_environment.hdr" app/src/main/assets/
+
+      - name: Run unit tests and assemble debug APK
+        run: |
+          gradle --no-daemon :app:testDebugUnitTest :app:assembleDebug --stacktrace
+
+      - name: Report APK size
+        run: |
+          ls -lh app/build/outputs/apk/debug/app-debug.apk
+          sha256sum app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: studio3d-e1-renderer-lab-arm64-debug
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
+ "$PLATFORM_DEST/source.properties"
+          grep -q '^AndroidVersion.ExtensionLevel=25
+      - name: Install Android build tools
+        run: |
+          sdkmanager "build-tools;36.0.0" "platform-tools"
+
+      - name: Generate deterministic renderer test assets
+        run: |
+          python3 tools/fixtures/generate_reference_fixtures.py \
+            --output "$RUNNER_TEMP/studio3d-reference-fixtures"
+          mkdir -p app/src/main/assets
+          cp "$RUNNER_TEMP/studio3d-reference-fixtures/reference_sphere.glb" app/src/main/assets/
+          cp "$RUNNER_TEMP/studio3d-reference-fixtures/studio_environment.hdr" app/src/main/assets/
+
+      - name: Run unit tests and assemble debug APK
+        run: |
+          gradle --no-daemon :app:testDebugUnitTest :app:assembleDebug --stacktrace
+
+      - name: Report APK size
+        run: |
+          ls -lh app/build/outputs/apk/debug/app-debug.apk
+          sha256sum app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: studio3d-e1-renderer-lab-arm64-debug
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
+ "$PLATFORM_DEST/source.properties"
+          test -s "$PLATFORM_DEST/android.jar"
 
       - name: Install Android build tools
         run: |

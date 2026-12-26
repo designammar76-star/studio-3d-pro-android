@@ -71,7 +71,7 @@ jobs:
 
           PLATFORM_DEST="$ANDROID_HOME/platforms/android-37.2-ext25"
           mkdir -p "$PLATFORM_DEST"
-          cp -a "$PLATFORM_SOURCE/." "$PLATFORM_DEST/"
+          cp -R "$PLATFORM_SOURCE/." "$PLATFORM_DEST/"
 
           grep -q '^Pkg.Path=platforms;android-37.2-ext25$' "$PLATFORM_DEST/source.properties"
           grep -q '^AndroidVersion.ApiLevel=37$' "$PLATFORM_DEST/source.properties"

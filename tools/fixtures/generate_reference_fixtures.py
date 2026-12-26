@@ -270,7 +270,7 @@ def make_hdr(width: int = 256, height: int = 128) -> bytes:
         raise ValueError("Radiance RLE dimensions must be width 8..32767 and height 1..32767")
 
     header = (
-        f"#?RADIANCE\\nFORMAT=32-bit_rle_rgbe\\n\\n-Y {height} +X {width}\\n"
+        f"#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y {height} +X {width}\n"
     ).encode("ascii")
     output = bytearray(header)
 
@@ -471,11 +471,11 @@ def verify_fixtures(output: Path, require_binary_fbx: bool = False) -> None:
     if not hdr.startswith(b"#?RADIANCE"):
         raise AssertionError("Radiance HDR signature invalid")
     try:
-        separator = hdr.find(b"\\n\\n")
+        separator = hdr.find(b"\n\n")
         if separator < 0:
             raise ValueError("missing header terminator")
         resolution_start = separator + 2
-        resolution_end = hdr.find(b"\\n", resolution_start)
+        resolution_end = hdr.find(b"\n", resolution_start)
         if resolution_end < 0:
             raise ValueError("missing resolution-line terminator")
         resolution_line = hdr[resolution_start:resolution_end].decode("ascii")

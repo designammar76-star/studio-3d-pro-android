@@ -5,7 +5,7 @@ plugins {
 
 android {
     namespace = "com.studio3dpro.nativepoc"
-    compileSdk = 36
+    compileSdk = 37
 
     defaultConfig {
         applicationId = "com.studio3dpro.nativepoc"

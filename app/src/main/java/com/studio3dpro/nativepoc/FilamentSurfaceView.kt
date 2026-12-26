@@ -280,7 +280,7 @@ class FilamentSurfaceView(
 
         indirectLight?.let { light ->
             light.intensity = this.environmentIntensity
-            light.rotation = rotationY(this.environmentRotation)
+            light.setRotation(rotationY(this.environmentRotation))
         }
     }
 
@@ -396,7 +396,7 @@ class FilamentSurfaceView(
                 skybox = null
 
                 customLightEntities.forEach { entity ->
-                    currentViewer.scene.removeEntity(entity)
+                    currentViewer.scene.remove(entity)
                     currentEngine.destroyEntity(entity)
                     EntityManager.get().destroy(entity)
                 }

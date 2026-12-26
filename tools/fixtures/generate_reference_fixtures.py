@@ -99,21 +99,47 @@ def make_glb(texture_png: bytes) -> bytes:
          "min": [min(indices)], "max": [max(indices)]},
     ]
 
+    material_specs = [
+        ("Dielectric White", [0.78, 0.78, 0.78, 1.0], 0.0, 0.78, False),
+        ("Polished Gold", [1.0, 0.61, 0.24, 1.0], 1.0, 0.09, False),
+        ("Textured Blue Alloy", [0.82, 0.88, 1.0, 1.0], 0.72, 0.28, True),
+        ("Brushed Steel", [0.72, 0.78, 0.84, 1.0], 1.0, 0.42, False),
+        ("Dark Rough Metal", [0.11, 0.13, 0.16, 1.0], 0.82, 0.72, False),
+    ]
+    materials = []
+    meshes = []
+    nodes = []
+    for index, (name, base_color, metallic, roughness, use_texture) in enumerate(material_specs):
+        pbr = {
+            "baseColorFactor": base_color,
+            "metallicFactor": metallic,
+            "roughnessFactor": roughness,
+        }
+        if use_texture:
+            pbr["baseColorTexture"] = {"index": 0}
+        materials.append({"name": name, "pbrMetallicRoughness": pbr})
+        meshes.append({
+            "name": f"{name} Mesh",
+            "primitives": [{
+                "attributes": {"POSITION": 0, "NORMAL": 1, "TEXCOORD_0": 2},
+                "indices": 3,
+                "material": index,
+            }]
+        })
+        nodes.append({
+            "mesh": index,
+            "name": f"{name} Sphere",
+            "translation": [(index - 2) * 2.35, 0.0, 0.0],
+            "scale": [0.78, 0.78, 0.78],
+        })
+
     gltf = {
-        "asset": {"version": "2.0", "generator": "Studio 3D Pro synthetic fixture generator"},
+        "asset": {"version": "2.0", "generator": "Studio 3D Pro synthetic PBR calibration fixture"},
         "scene": 0,
-        "scenes": [{"nodes": [0]}],
-        "nodes": [{"mesh": 0, "name": "Reference PBR Sphere"}],
-        "meshes": [{"name": "Reference PBR Sphere", "primitives": [{
-            "attributes": {"POSITION": 0, "NORMAL": 1, "TEXCOORD_0": 2},
-            "indices": 3, "material": 0
-        }]}],
-        "materials": [{"name": "Metallic Reference", "pbrMetallicRoughness": {
-            "baseColorFactor": [0.82, 0.88, 1.0, 1.0],
-            "baseColorTexture": {"index": 0},
-            "metallicFactor": 0.72,
-            "roughnessFactor": 0.28
-        }}],
+        "scenes": [{"nodes": list(range(len(nodes)))}],
+        "nodes": nodes,
+        "meshes": meshes,
+        "materials": materials,
         "textures": [{"sampler": 0, "source": 0}],
         "samplers": [{"magFilter": 9729, "minFilter": 9987,
                       "wrapS": 10497, "wrapT": 10497}],
@@ -121,7 +147,8 @@ def make_glb(texture_png: bytes) -> bytes:
                     "name": "Reference Checker"}],
         "bufferViews": views,
         "accessors": accessors,
-        "buffers": [{"byteLength": len(binary)}]
+        "buffers": [{"byteLength": len(binary)}],
+        "extras": {"purpose": "Five-material PBR calibration strip; compare roughness and metallic response under controlled lighting."}
     }
     json_bytes = json.dumps(gltf, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
     json_bytes += b" " * ((4 - len(json_bytes) % 4) % 4)
@@ -299,14 +326,15 @@ def write_fixtures(output: Path) -> dict:
     scene = {
         "schemaVersion": 1,
         "entities": [{
-            "id": "reference-sphere", "name": "Reference PBR Sphere",
+            "id": "reference-material-strip", "name": "Five-Material PBR Calibration Strip",
             "modelAssetId": "model-reference-sphere",
             "transform": {"position": [0, 0, 0], "rotation": [0, 0, 0], "scale": [1, 1, 1]},
             "materialOverrides": {"metallic": 0.72, "roughness": 0.28}
         }],
         "lighting": {"preset": "studio", "environmentAssetId": "environment-studio",
                      "environmentIntensity": 1.0, "environmentRotation": 0.0},
-        "camera": {"position": [3.2, 2.2, 4.0], "target": [0, 0, 0], "fovDegrees": 45}
+        "colorGrade": {"preset": "natural", "exposure": 1.0, "contrast": 1.0, "saturation": 1.0, "brightness": 1.0, "hueRotate": 0.0, "sepia": 0.0, "temperature": 0.0, "tint": 0.0},
+        "camera": {"position": [7.2, 3.8, 13.0], "target": [0, 0, 0], "fovDegrees": 42}
     }
     (output / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     (output / "scene.json").write_text(json.dumps(scene, indent=2) + "\n", encoding="utf-8")
@@ -354,8 +382,26 @@ def verify_fixtures(output: Path, require_binary_fbx: bool = False) -> None:
     if json_type != b"JSON":
         raise AssertionError("GLB JSON chunk missing")
     gltf = json.loads(glb[20:20 + json_length].decode("utf-8"))
-    if len(gltf.get("accessors", [])) < 4 or not gltf.get("materials"):
-        raise AssertionError("GLB geometry/PBR material data missing")
+    if len(gltf.get("accessors", [])) < 4 or len(gltf.get("materials", [])) != 5:
+        raise AssertionError("GLB geometry or five PBR calibration materials are missing")
+    if len(gltf.get("meshes", [])) != 5 or len(gltf.get("nodes", [])) != 5:
+        raise AssertionError("GLB material calibration strip must contain five sphere meshes/nodes")
+    scene_nodes = gltf["scenes"][gltf["scene"]]["nodes"]
+    if len(scene_nodes) != 5:
+        raise AssertionError("GLB default scene must reference all five calibration spheres")
+    material_values = [
+        (0.0, 0.78),
+        (1.0, 0.09),
+        (0.72, 0.28),
+        (1.0, 0.42),
+        (0.82, 0.72),
+    ]
+    for index, (metallic, roughness) in enumerate(material_values):
+        pbr = gltf["materials"][index]["pbrMetallicRoughness"]
+        if abs(pbr["metallicFactor"] - metallic) > 1e-6:
+            raise AssertionError(f"GLB material {index} metallic factor mismatch")
+        if abs(pbr["roughnessFactor"] - roughness) > 1e-6:
+            raise AssertionError(f"GLB material {index} roughness factor mismatch")
 
     binary_stl = (output / "reference_binary.stl").read_bytes()
     if len(binary_stl) < 84:

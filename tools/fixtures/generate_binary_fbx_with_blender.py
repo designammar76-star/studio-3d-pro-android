@@ -77,7 +77,35 @@ def main() -> int:
     if version != 7400:
         raise RuntimeError(f"Expected FBX 7400, got {version}")
 
-    print(f"PASS: generated {args.output} ({len(payload)} bytes), FBX {version}")
+    # Re-import the exported file in a clean scene. This validates that the
+    # generated binary is structurally consumable by a second FBX code path.
+    bpy.ops.object.select_all(action="SELECT")
+    bpy.ops.object.delete(use_global=False)
+    bpy.ops.import_scene.fbx(
+        filepath=str(args.output.resolve()),
+        global_scale=1.0,
+        use_custom_normals=True,
+        use_image_search=False,
+    )
+    imported_meshes = [
+        obj for obj in bpy.context.scene.objects if obj.type == "MESH"
+    ]
+    if len(imported_meshes) != 1:
+        raise RuntimeError(f"Expected one re-imported mesh, got {len(imported_meshes)}")
+    imported_mesh = imported_meshes[0].data
+    if len(imported_mesh.vertices) < 100 or len(imported_mesh.polygons) < 100:
+        raise RuntimeError(
+            f"Re-imported FBX geometry is unexpectedly small: "
+            f"{len(imported_mesh.vertices)} vertices, {len(imported_mesh.polygons)} polygons"
+        )
+    if not imported_mesh.materials:
+        raise RuntimeError("Re-imported FBX mesh has no material slot")
+
+    print(
+        f"PASS: generated and re-imported {args.output} "
+        f"({len(payload)} bytes), FBX {version}, "
+        f"{len(imported_mesh.vertices)} vertices, {len(imported_mesh.polygons)} polygons"
+    )
     print(f"Blender version: {bpy.app.version_string}")
     return 0
 

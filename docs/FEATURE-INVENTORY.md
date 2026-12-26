@@ -84,7 +84,8 @@ This inventory separates **observed reference behavior** from **native requireme
 - V5 frame telemetry includes a fixed-size rolling frame-interval sampler (60 samples by default) and render/scene statistics such as draw calls, triangles, geometries, textures and objects. The interval sampler reports an average; it is not a p95 frame-time, GPU-time, thermal or battery profiler.
 - Touch interaction and viewport resize/orientation behavior on Android.
 - RTL/LTR layout and accessible controls.
-- Regression fixtures for each supported format and representative complex scenes, including fixed lighting/material reference scenes for visual comparison.
+- Deterministic synthetic regression fixtures for GLB PBR calibration (five materials), OBJ/MTL, ASCII/binary STL, ASCII/binary FBX 7.4, Radiance HDR, PNG and a sample `.s3d` bundle. See `tools/fixtures/README.md`.
+- A fixed lighting/color/PBR comparison setup with camera, light-preset values and acceptance procedure is specified in `docs/VISUAL-REFERENCE-SCENE.md`. It is a future Native renderer test, not an existing rendering result.
 
 ## 6. Verification flags
 

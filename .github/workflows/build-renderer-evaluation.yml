@@ -45,16 +45,45 @@ jobs:
           echo "$RUNNER_TEMP/gradle-9.6.0/bin" >> "$GITHUB_PATH"
           "$RUNNER_TEMP/gradle-9.6.0/bin/gradle" --version
 
-      - name: Set up Android SDK
+      - name: Set up Android SDK command-line tools
         uses: android-actions/setup-android@v3
         with:
           cmdline-tools-version: "12266719"
           packages: platform-tools
           accept-android-sdk-licenses: true
 
-      - name: Install Android SDK components
+      - name: Install Android SDK Platform 37.2-ext25 and verify official package digest
         run: |
-          sdkmanager "platforms;android-36" "build-tools;36.0.0" "platform-tools"
+          set -euo pipefail
+          ARCHIVE="$RUNNER_TEMP/platform-37.2-ext25_r01.zip"
+          PLATFORM_URL="https://dl.google.com/android/repository/platform-37.2-ext25_r01.zip"
+          EXPECTED_SHA1="3587d7a2473cc888b58e99e5dccc2ba40df23b60"
+
+          curl --fail --location --retry 3 "$PLATFORM_URL" --output "$ARCHIVE"
+          echo "$EXPECTED_SHA1  $ARCHIVE" | sha1sum --check -
+
+          EXTRACT_ROOT="$RUNNER_TEMP/android-platform-37.2-ext25"
+          mkdir -p "$EXTRACT_ROOT"
+          unzip -q "$ARCHIVE" -d "$EXTRACT_ROOT"
+
+          PLATFORM_SOURCE="$(dirname "$(find "$EXTRACT_ROOT" -type f -name android.jar -print -quit)")"
+          test -f "$PLATFORM_SOURCE/source.properties"
+
+          PLATFORM_DEST="$ANDROID_HOME/platforms/android-37.2-ext25"
+          mkdir -p "$PLATFORM_DEST"
+          cp -a "$PLATFORM_SOURCE/." "$PLATFORM_DEST/"
+
+          grep -q '^Pkg.Path=platforms;android-37.2-ext25$' "$PLATFORM_DEST/source.properties"
+          grep -q '^AndroidVersion.ApiLevel=37$' "$PLATFORM_DEST/source.properties"
+          grep -q '^AndroidVersion.ExtensionLevel=25$' "$PLATFORM_DEST/source.properties"
+          test -s "$PLATFORM_DEST/android.jar"
+
+          echo "Installed SDK platform metadata:"
+          grep -E '^(Pkg.Path|Pkg.Revision|AndroidVersion.ApiLevel|AndroidVersion.ExtensionLevel)=' "$PLATFORM_DEST/source.properties"
+
+      - name: Install Android build tools
+        run: |
+          sdkmanager "build-tools;36.0.0" "platform-tools"
 
       - name: Generate deterministic renderer test assets
         run: |

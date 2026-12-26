@@ -1,38 +1,45 @@
 package com.studio3dpro.nativepoc
 
 import android.content.pm.PackageManager
-import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
@@ -42,23 +49,27 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import kotlinx.coroutines.delay
 import java.util.Locale
 
-private val StudioGold = Color(0xFFDCBF84)
-private val StudioBackground = Color(0xFF111318)
-private val StudioSurface = Color(0xFF1B2028)
-private val StudioText = Color(0xFFE8E9EC)
-private val StudioMuted = Color(0xFFA4A9B2)
+private val StudioBackground = Color(0xFF090D12)
+private val StudioSurface = Color(0xFF171C24)
+private val StudioSurfaceRaised = Color(0xFF202631)
+private val StudioStroke = Color(0xFF2B333F)
+private val StudioRed = Color(0xFFE53935)
+private val StudioText = Color(0xFFF4F5F7)
+private val StudioMuted = Color(0xFF929BA8)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -66,30 +77,39 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         val capabilities = RendererCapabilities.fromPackageManager(packageManager)
         setContent {
-            RendererLabTheme {
-                RendererLabScreen(capabilities = capabilities)
+            StudioNativeTheme {
+                StudioEditorScreen(capabilities = capabilities)
             }
         }
     }
 }
 
 @Composable
-private fun RendererLabTheme(content: @Composable () -> Unit) {
+private fun StudioNativeTheme(content: @Composable () -> Unit) {
     MaterialTheme(
         colorScheme = darkColorScheme(
-            primary = StudioGold,
-            onPrimary = Color(0xFF1C1A16),
-            secondary = Color(0xFFD1B57B),
+            primary = StudioRed,
+            onPrimary = Color.White,
+            secondary = Color(0xFFFF7772),
             background = StudioBackground,
             surface = StudioSurface,
-            onSurface = StudioText
+            surfaceVariant = StudioSurfaceRaised,
+            onSurface = StudioText,
+            onSurfaceVariant = StudioMuted
         ),
         content = content
     )
 }
 
+private enum class EditorSection(val title: String, val symbol: String) {
+    SCENE("المشهد", "◇"),
+    LIGHTING("الإضاءة", "☼"),
+    COLOR("الألوان", "◐"),
+    PERFORMANCE("الأداء", "⌁")
+}
+
 @Composable
-private fun RendererLabScreen(capabilities: RendererCapabilities) {
+private fun StudioEditorScreen(capabilities: RendererCapabilities) {
     var backend by remember { mutableStateOf(RendererBackend.OPENGL) }
     var lightingPreset by remember { mutableStateOf(LightingPreset.STUDIO) }
     var environmentIntensity by remember { mutableFloatStateOf(30_000f) }
@@ -102,8 +122,9 @@ private fun RendererLabScreen(capabilities: RendererCapabilities) {
     var gradeRevision by remember { mutableIntStateOf(0) }
     var metrics by remember { mutableStateOf(FrameMetrics.EMPTY) }
     var rendererStatus by remember { mutableStateOf("تهيئة محرك العرض") }
+    var selectedSection by remember { mutableStateOf(EditorSection.SCENE) }
+    var backendMenuExpanded by remember { mutableStateOf(false) }
 
-    val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val grade = remember(exposure, contrast, saturation, temperature, tint) {
         GradeSettings(exposure, contrast, saturation, temperature, tint)
@@ -133,339 +154,479 @@ private fun RendererLabScreen(capabilities: RendererCapabilities) {
         }
     }
 
-    Surface(
+    Scaffold(
         modifier = Modifier.fillMaxSize(),
-        color = StudioBackground
-    ) {
+        containerColor = StudioBackground,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        bottomBar = {
+            NavigationBar(
+                containerColor = StudioSurface,
+                contentColor = StudioText,
+                tonalElevation = 0.dp
+            ) {
+                EditorSection.values().forEach { section ->
+                    NavigationBarItem(
+                        selected = selectedSection == section,
+                        onClick = { selectedSection = section },
+                        icon = {
+                            Text(
+                                text = section.symbol,
+                                fontSize = 20.sp,
+                                fontWeight = if (selectedSection == section) FontWeight.Bold else FontWeight.Normal
+                            )
+                        },
+                        label = { Text(section.title, fontSize = 10.sp, maxLines = 1) },
+                        alwaysShowLabel = true
+                    )
+                }
+            }
+        }
+    ) { innerPadding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .padding(innerPadding)
                 .background(StudioBackground)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    "STUDIO 3D PRO",
-                    color = StudioGold,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 2.sp
-                )
-                Text(
-                    "مختبر محركات العرض — E1",
-                    color = StudioText,
-                    fontSize = 22.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Text(
-                    "مقارنة PBR و HDR ودرجات اللون على Android Native",
-                    color = StudioMuted,
-                    fontSize = 12.sp
-                )
+            StudioTopBar(
+                backend = backend,
+                menuExpanded = backendMenuExpanded,
+                onBackendMenu = { backendMenuExpanded = true },
+                onDismissMenu = { backendMenuExpanded = false },
+                onSelectOpenGl = {
+                    backend = RendererBackend.OPENGL
+                    backendMenuExpanded = false
+                },
+                onSelectVulkan = {
+                    backend = RendererBackend.VULKAN
+                    backendMenuExpanded = false
+                },
+                vulkanEnabled = capabilities.vulkan11Available,
+                vulkanLabel = capabilities.vulkanVersionLabel
+            )
+
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(Color(0xFF05080D))
+            ) {
+                key(backend) {
+                    AndroidView(
+                        factory = { viewContext ->
+                            FilamentSurfaceView(
+                                context = viewContext,
+                                backend = backend,
+                                initialLightingPreset = lightingPreset,
+                                initialEnvironmentIntensity = environmentIntensity,
+                                initialEnvironmentRotation = environmentRotation,
+                                initialGrade = grade,
+                                initialGradeRevision = gradeRevision,
+                                onMetrics = { metrics = it },
+                                onStatus = { rendererStatus = it }
+                            ).also { rendererView = it }
+                        },
+                        modifier = Modifier.fillMaxSize(),
+                        update = { view ->
+                            view.updateLighting(lightingPreset, environmentIntensity, environmentRotation)
+                            view.updateColorGrade(grade, gradeRevision)
+                        },
+                        onRelease = { view ->
+                            view.dispose()
+                            if (rendererView === view) rendererView = null
+                        }
+                    )
+                }
+
+                Surface(
+                    modifier = Modifier.align(Alignment.TopStart).padding(10.dp),
+                    color = Color(0xD9161B22),
+                    shape = RoundedCornerShape(9.dp),
+                    border = BorderStroke(1.dp, StudioStroke)
+                ) {
+                    Text(
+                        "PBR  •  HDRI",
+                        color = StudioText,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                    )
+                }
+
+                Surface(
+                    modifier = Modifier.align(Alignment.TopEnd).padding(10.dp),
+                    color = Color(0xD9161B22),
+                    shape = RoundedCornerShape(9.dp),
+                    border = BorderStroke(1.dp, StudioStroke)
+                ) {
+                    Text(
+                        backend.label,
+                        color = StudioRed,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                    )
+                }
+
+                Surface(
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp),
+                    color = Color(0xD9161B22),
+                    shape = RoundedCornerShape(20.dp)
+                ) {
+                    Text(
+                        "اسحب للتدوير  •  قرّب بإصبعين",
+                        color = StudioText,
+                        fontSize = 10.sp,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                    )
+                }
+
+                Surface(
+                    modifier = Modifier.align(Alignment.BottomStart).padding(10.dp),
+                    color = Color(0xD9161B22),
+                    shape = CircleShape
+                ) {
+                    Text(
+                        if (metrics.fps > 0f) String.format(Locale.US, "%.0f FPS", metrics.fps) else "3D",
+                        color = StudioRed,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)
+                    )
+                }
             }
 
-            Card(
-                colors = CardDefaults.cardColors(containerColor = StudioSurface),
-                shape = RoundedCornerShape(18.dp)
+            Surface(
+                modifier = Modifier.fillMaxWidth().heightIn(min = 154.dp, max = 218.dp),
+                color = StudioSurface,
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, StudioStroke)
             ) {
                 Column(
-                    modifier = Modifier.padding(10.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        BackendButton(
-                            title = "Filament + OpenGL ES",
-                            selected = backend == RendererBackend.OPENGL,
-                            modifier = Modifier.weight(1f)
-                        ) { backend = RendererBackend.OPENGL }
-                        BackendButton(
-                            title = "Filament + Vulkan",
-                            selected = backend == RendererBackend.VULKAN,
-                            enabled = capabilities.vulkan11Available,
-                            modifier = Modifier.weight(1f)
-                        ) { backend = RendererBackend.VULKAN }
-                    }
-                    Text(
-                        text = "Vulkan: ${capabilities.vulkanVersionLabel}",
-                        color = StudioMuted,
-                        fontSize = 11.sp
-                    )
-                }
-            }
-
-            Card(
-                colors = CardDefaults.cardColors(containerColor = Color(0xFF090B0F)),
-                shape = RoundedCornerShape(18.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(320.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    key(backend) {
-                        AndroidView(
-                            factory = { viewContext ->
-                                FilamentSurfaceView(
-                                    context = viewContext,
-                                    backend = backend,
-                                    initialLightingPreset = lightingPreset,
-                                    initialEnvironmentIntensity = environmentIntensity,
-                                    initialEnvironmentRotation = environmentRotation,
-                                    initialGrade = grade,
-                                    initialGradeRevision = gradeRevision,
-                                    onMetrics = { metrics = it },
-                                    onStatus = { rendererStatus = it }
-                                ).also { rendererView = it }
-                            },
-                            modifier = Modifier.fillMaxSize(),
-                            update = { view ->
-                                view.updateLighting(lightingPreset, environmentIntensity, environmentRotation)
-                                view.updateColorGrade(grade, gradeRevision)
-                            },
-                            onRelease = { view ->
-                                view.dispose()
-                                if (rendererView === view) rendererView = null
-                            }
+                        Text(selectedSection.title, color = StudioText, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        Text(
+                            rendererStatus,
+                            color = if (rendererStatus.startsWith("تعذر") || rendererStatus.startsWith("توقف")) StudioRed else StudioMuted,
+                            fontSize = 9.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f).padding(start = 12.dp)
                         )
                     }
-                    Text(
-                        text = rendererStatus,
-                        color = StudioGold,
-                        modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .padding(12.dp),
-                        fontSize = 11.sp
-                    )
-                }
-            }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                MetricCard(
-                    title = "FPS تقديري",
-                    value = if (metrics.fps > 0f) String.format(Locale.US, "%.1f", metrics.fps) else "—",
-                    modifier = Modifier.weight(1f)
-                )
-                MetricCard(
-                    title = "P95 frame",
-                    value = if (metrics.p95FrameMs > 0f) String.format(Locale.US, "%.1f ms", metrics.p95FrameMs) else "—",
-                    modifier = Modifier.weight(1f)
-                )
-                MetricCard(
-                    title = "أول إطار",
-                    value = if (metrics.firstFrameMs > 0f) String.format(Locale.US, "%.0f ms", metrics.firstFrameMs) else "—",
-                    modifier = Modifier.weight(1f)
-                )
-            }
-            Text(
-                "قياسات CPU-side من Choreographer فقط؛ ليست قياس GPU أو اختبار أداء مستدام.",
-                color = StudioMuted,
-                fontSize = 10.sp
-            )
-
-            ControlCard(title = "الإضاءة والبيئة") {
-                Text("إعداد الإضاءة", color = StudioMuted, fontSize = 12.sp)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    LightingPreset.values().forEach { preset ->
-                        PresetButton(
-                            title = preset.title,
-                            selected = preset == lightingPreset,
-                            modifier = Modifier.weight(1f)
-                        ) { lightingPreset = preset }
+                    when (selectedSection) {
+                        EditorSection.SCENE -> ScenePanel(
+                            onOpenLighting = { selectedSection = EditorSection.LIGHTING }
+                        )
+                        EditorSection.LIGHTING -> LightingPanel(
+                            preset = lightingPreset,
+                            onPresetChange = { lightingPreset = it },
+                            intensity = environmentIntensity,
+                            onIntensityChange = { environmentIntensity = it },
+                            rotation = environmentRotation,
+                            onRotationChange = { environmentRotation = it }
+                        )
+                        EditorSection.COLOR -> ColorPanel(
+                            exposure = exposure,
+                            contrast = contrast,
+                            saturation = saturation,
+                            temperature = temperature,
+                            tint = tint,
+                            onExposureChange = { exposure = it },
+                            onContrastChange = { contrast = it },
+                            onSaturationChange = { saturation = it },
+                            onTemperatureChange = { temperature = it },
+                            onTintChange = { tint = it },
+                            onGradeChangeFinished = { gradeRevision++ },
+                            onReset = {
+                                exposure = 0f
+                                contrast = 1f
+                                saturation = 1f
+                                temperature = 0f
+                                tint = 0f
+                                gradeRevision++
+                            }
+                        )
+                        EditorSection.PERFORMANCE -> PerformancePanel(
+                            backend = backend,
+                            onBackendChange = { backend = it },
+                            capabilities = capabilities,
+                            metrics = metrics
+                        )
                     }
                 }
-                ValueSlider(
-                    title = "شدة بيئة HDR",
-                    value = environmentIntensity,
-                    range = 2_000f..60_000f,
-                    display = String.format(Locale.US, "%.0f", environmentIntensity),
-                    onValueChange = { environmentIntensity = it }
-                )
-                ValueSlider(
-                    title = "دوران بيئة HDR",
-                    value = environmentRotation,
-                    range = 0f..360f,
-                    display = String.format(Locale.US, "%.0f°", environmentRotation),
-                    onValueChange = { environmentRotation = it }
-                )
             }
+        }
+    }
+}
 
-            ControlCard(title = "إدارة اللون") {
-                ValueSlider(
-                    title = "Exposure (EV)",
-                    value = exposure,
-                    range = -2f..2f,
-                    display = String.format(Locale.US, "%.2f", exposure),
-                    onValueChange = { exposure = it },
-                    onValueChangeFinished = { gradeRevision++ }
-                )
-                ValueSlider(
-                    title = "Contrast",
-                    value = contrast,
-                    range = 0.5f..1.5f,
-                    display = String.format(Locale.US, "%.2f", contrast),
-                    onValueChange = { contrast = it },
-                    onValueChangeFinished = { gradeRevision++ }
-                )
-                ValueSlider(
-                    title = "Saturation",
-                    value = saturation,
-                    range = 0f..2f,
-                    display = String.format(Locale.US, "%.2f", saturation),
-                    onValueChange = { saturation = it },
-                    onValueChangeFinished = { gradeRevision++ }
-                )
-                ValueSlider(
-                    title = "White balance — Temperature",
-                    value = temperature,
-                    range = -1f..1f,
-                    display = String.format(Locale.US, "%.2f", temperature),
-                    onValueChange = { temperature = it },
-                    onValueChangeFinished = { gradeRevision++ }
-                )
-                ValueSlider(
-                    title = "White balance — Tint",
-                    value = tint,
-                    range = -1f..1f,
-                    display = String.format(Locale.US, "%.2f", tint),
-                    onValueChange = { tint = it },
-                    onValueChangeFinished = { gradeRevision++ }
-                )
-                Button(
-                    onClick = {
-                        exposure = 0f
-                        contrast = 1f
-                        saturation = 1f
-                        temperature = 0f
-                        tint = 0f
-                        gradeRevision++
-                    },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = StudioGold,
-                        contentColor = Color(0xFF1C1A16)
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("إعادة ضبط اللون")
+@Composable
+private fun StudioTopBar(
+    backend: RendererBackend,
+    menuExpanded: Boolean,
+    onBackendMenu: () -> Unit,
+    onDismissMenu: () -> Unit,
+    onSelectOpenGl: () -> Unit,
+    onSelectVulkan: () -> Unit,
+    vulkanEnabled: Boolean,
+    vulkanLabel: String
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().height(54.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Surface(color = StudioRed, shape = RoundedCornerShape(11.dp), modifier = Modifier.size(38.dp)) {
+            Box(contentAlignment = Alignment.Center) {
+                Text("3D", color = Color.White, fontWeight = FontWeight.Black, fontSize = 15.sp)
+            }
+        }
+        Column(
+            modifier = Modifier.weight(1f).padding(start = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(1.dp)
+        ) {
+            Text("Studio 3D Pro", color = StudioText, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            Text("محرر المشهد ثلاثي الأبعاد", color = StudioMuted, fontSize = 10.sp)
+        }
+        Box {
+            Surface(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(CircleShape)
+                    .clickable(onClick = onBackendMenu)
+                    .semantics { contentDescription = "اختيار محرك العرض" },
+                color = StudioSurfaceRaised,
+                shape = CircleShape,
+                border = BorderStroke(1.dp, StudioStroke)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text("⋮", color = StudioText, fontSize = 22.sp, fontWeight = FontWeight.Bold)
                 }
             }
+            DropdownMenu(expanded = menuExpanded, onDismissRequest = onDismissMenu) {
+                DropdownMenuItem(
+                    text = { Text("Filament + OpenGL ES") },
+                    onClick = onSelectOpenGl,
+                    trailingIcon = { if (backend == RendererBackend.OPENGL) Text("✓", color = StudioRed) }
+                )
+                DropdownMenuItem(
+                    text = { Text("Filament + Vulkan (" + vulkanLabel + ")") },
+                    onClick = onSelectVulkan,
+                    enabled = vulkanEnabled,
+                    trailingIcon = { if (backend == RendererBackend.VULKAN) Text("✓", color = StudioRed) }
+                )
+            }
+        }
+    }
+}
 
+@Composable
+private fun ScenePanel(onOpenLighting: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("مشهد معايرة الخامات", color = StudioText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             Text(
-                "هذه نسخة إثبات تقنية E1 وليست واجهة المنتج النهائية. الاختبار البصري على الجهاز الفعلي مطلوب قبل اعتماد المحرك.",
+                "خمسة نماذج PBR لاختبار المعدن والخشونة والانعكاسات.",
                 color = StudioMuted,
-                fontSize = 11.sp,
-                modifier = Modifier.padding(bottom = 10.dp)
+                fontSize = 10.sp,
+                maxLines = 2
             )
+            Text("استكشف المشهد باللمس والتكبير بإصبعين.", color = StudioMuted, fontSize = 10.sp)
         }
-    }
-}
-
-@Composable
-private fun BackendButton(
-    title: String,
-    selected: Boolean,
-    enabled: Boolean = true,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit
-) {
-    Button(
-        onClick = onClick,
-        enabled = enabled,
-        modifier = modifier.height(48.dp),
-        shape = RoundedCornerShape(12.dp),
-        colors = ButtonDefaults.buttonColors(
-            containerColor = if (selected) StudioGold else Color(0xFF303640),
-            contentColor = if (selected) Color(0xFF191A1C) else StudioText,
-            disabledContainerColor = Color(0xFF272B32),
-            disabledContentColor = StudioMuted
-        ),
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp)
-    ) {
-        Text(title, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
-    }
-}
-
-@Composable
-private fun PresetButton(title: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    Button(
-        onClick = onClick,
-        modifier = modifier.height(42.dp),
-        shape = RoundedCornerShape(10.dp),
-        colors = ButtonDefaults.buttonColors(
-            containerColor = if (selected) StudioGold else Color(0xFF303640),
-            contentColor = if (selected) Color(0xFF191A1C) else StudioText
-        ),
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 2.dp)
-    ) {
-        Text(title, fontSize = 10.sp)
-    }
-}
-
-@Composable
-private fun ControlCard(title: String, content: @Composable () -> Unit) {
-    Card(
-        colors = CardDefaults.cardColors(containerColor = StudioSurface),
-        shape = RoundedCornerShape(18.dp)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+        Button(
+            onClick = onOpenLighting,
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = StudioRed, contentColor = Color.White),
+            shape = RoundedCornerShape(10.dp)
         ) {
-            Text(title, color = StudioGold, fontWeight = FontWeight.SemiBold)
-            content()
+            Text("الإضاءة", fontSize = 11.sp, fontWeight = FontWeight.Bold)
         }
     }
 }
 
 @Composable
-private fun ValueSlider(
-    title: String,
-    value: Float,
-    range: ClosedFloatingPointRange<Float>,
-    display: String,
-    onValueChange: (Float) -> Unit,
-    onValueChangeFinished: () -> Unit = {}
+private fun LightingPanel(
+    preset: LightingPreset,
+    onPresetChange: (LightingPreset) -> Unit,
+    intensity: Float,
+    onIntensityChange: (Float) -> Unit,
+    rotation: Float,
+    onRotationChange: (Float) -> Unit
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(title, color = StudioMuted, fontSize = 12.sp)
-            Text(display, color = StudioGold, fontSize = 12.sp)
+    Column(
+        modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(7.dp)
+        ) {
+            LightingPreset.values().forEach { item ->
+                NativeChoiceChip(item.title, item == preset) { onPresetChange(item) }
+            }
         }
-        Slider(
-            value = value,
-            onValueChange = onValueChange,
-            valueRange = range,
-            onValueChangeFinished = onValueChangeFinished
+        CompactSlider(
+            title = "شدة بيئة HDR",
+            value = intensity,
+            range = 2_000f..60_000f,
+            valueLabel = String.format(Locale.US, "%.0f", intensity),
+            onValueChange = onIntensityChange
+        )
+        CompactSlider(
+            title = "دوران البيئة",
+            value = rotation,
+            range = 0f..360f,
+            valueLabel = String.format(Locale.US, "%.0f°", rotation),
+            onValueChange = onRotationChange
         )
     }
 }
 
 @Composable
-private fun MetricCard(title: String, value: String, modifier: Modifier = Modifier) {
-    Card(
-        modifier = modifier,
-        colors = CardDefaults.cardColors(containerColor = StudioSurface),
-        shape = RoundedCornerShape(12.dp)
+private fun ColorPanel(
+    exposure: Float,
+    contrast: Float,
+    saturation: Float,
+    temperature: Float,
+    tint: Float,
+    onExposureChange: (Float) -> Unit,
+    onContrastChange: (Float) -> Unit,
+    onSaturationChange: (Float) -> Unit,
+    onTemperatureChange: (Float) -> Unit,
+    onTintChange: (Float) -> Unit,
+    onGradeChangeFinished: () -> Unit,
+    onReset: () -> Unit
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(1.dp)
     ) {
-        Column(
+        CompactSlider("التعريض", exposure, -2f..2f, String.format(Locale.US, "%.2f EV", exposure), onExposureChange, onGradeChangeFinished)
+        CompactSlider("التباين", contrast, 0.5f..1.5f, String.format(Locale.US, "%.2f", contrast), onContrastChange, onGradeChangeFinished)
+        CompactSlider("التشبع", saturation, 0f..2f, String.format(Locale.US, "%.2f", saturation), onSaturationChange, onGradeChangeFinished)
+        CompactSlider("حرارة اللون", temperature, -1f..1f, String.format(Locale.US, "%.2f", temperature), onTemperatureChange, onGradeChangeFinished)
+        CompactSlider("الصبغة", tint, -1f..1f, String.format(Locale.US, "%.2f", tint), onTintChange, onGradeChangeFinished)
+        Text(
+            "إعادة ضبط اللون",
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 10.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+                .align(Alignment.End)
+                .clip(RoundedCornerShape(8.dp))
+                .clickable(onClick = onReset)
+                .padding(horizontal = 10.dp, vertical = 5.dp),
+            color = StudioRed,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold
+        )
+    }
+}
+
+@Composable
+private fun PerformancePanel(
+    backend: RendererBackend,
+    onBackendChange: (RendererBackend) -> Unit,
+    capabilities: RendererCapabilities,
+    metrics: FrameMetrics
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
+            NativeChoiceChip("OpenGL ES", backend == RendererBackend.OPENGL) { onBackendChange(RendererBackend.OPENGL) }
+            NativeChoiceChip(
+                "Vulkan",
+                backend == RendererBackend.VULKAN,
+                enabled = capabilities.vulkan11Available
+            ) { onBackendChange(RendererBackend.VULKAN) }
+            Spacer(Modifier.weight(1f))
+            Text("Vulkan " + capabilities.vulkanVersionLabel, color = StudioMuted, fontSize = 9.sp)
+        }
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+            MetricTile("FPS", if (metrics.fps > 0f) String.format(Locale.US, "%.1f", metrics.fps) else "—", Modifier.weight(1f))
+            MetricTile("P95", if (metrics.p95FrameMs > 0f) String.format(Locale.US, "%.1f ms", metrics.p95FrameMs) else "—", Modifier.weight(1f))
+            MetricTile("أول إطار", if (metrics.firstFrameMs > 0f) String.format(Locale.US, "%.0f ms", metrics.firstFrameMs) else "—", Modifier.weight(1f))
+        }
+        Text(
+            "زمن الإطارات مأخوذ من Choreographer على CPU، وليس قياساً مباشراً لأداء GPU.",
+            color = StudioMuted,
+            fontSize = 9.sp
+        )
+    }
+}
+
+@Composable
+private fun NativeChoiceChip(
+    title: String,
+    selected: Boolean,
+    enabled: Boolean = true,
+    onClick: () -> Unit
+) {
+    Surface(
+        modifier = Modifier
+            .clip(RoundedCornerShape(9.dp))
+            .clickable(enabled = enabled, onClick = onClick),
+        color = if (selected) StudioRed else StudioSurfaceRaised,
+        contentColor = if (selected) Color.White else if (enabled) StudioText else StudioMuted,
+        shape = RoundedCornerShape(9.dp),
+        border = BorderStroke(1.dp, if (selected) StudioRed else StudioStroke)
+    ) {
+        Text(
+            title,
+            modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp),
+            fontSize = 10.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+        )
+    }
+}
+
+@Composable
+private fun CompactSlider(
+    title: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    valueLabel: String,
+    onValueChange: (Float) -> Unit,
+    onValueChangeFinished: () -> Unit = {}
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
             Text(title, color = StudioMuted, fontSize = 10.sp)
-            Text(value, color = StudioGold, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+            Text(valueLabel, color = StudioText, fontSize = 10.sp, fontWeight = FontWeight.Medium)
+        }
+        Slider(
+            value = value.coerceIn(range.start, range.endInclusive),
+            onValueChange = onValueChange,
+            valueRange = range,
+            onValueChangeFinished = onValueChangeFinished,
+            modifier = Modifier.height(30.dp)
+        )
+    }
+}
+
+@Composable
+private fun MetricTile(title: String, value: String, modifier: Modifier = Modifier) {
+    Surface(modifier = modifier, color = StudioSurfaceRaised, shape = RoundedCornerShape(9.dp)) {
+        Column(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(title, color = StudioMuted, fontSize = 9.sp)
+            Text(value, color = StudioText, fontSize = 12.sp, fontWeight = FontWeight.Bold)
         }
     }
 }
@@ -507,10 +668,10 @@ enum class RendererBackend(val label: String) {
 }
 
 enum class LightingPreset(val title: String) {
-    STUDIO("Studio"),
-    SUNSET("Sunset"),
-    SHOWROOM("Showroom"),
-    DRAMATIC("Dramatic")
+    STUDIO("استوديو"),
+    SUNSET("غروب"),
+    SHOWROOM("معرض"),
+    DRAMATIC("درامي")
 }
 
 data class GradeSettings(

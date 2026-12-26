@@ -9,7 +9,7 @@
 
     <application
         android:allowBackup="false"
-        android:label="Studio 3D Pro — E1 Renderer Lab"
+        android:label="Studio 3D Pro"
         android:supportsRtl="true"
         android:theme="@android:style/Theme.Material.NoActionBar">
         <activity

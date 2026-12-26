@@ -95,7 +95,7 @@ private fun StudioProductRoot() {
             Box(Modifier.fillMaxSize().padding(padding)) {
                 when (page) {
                     ProductPage.PROJECTS -> ProjectsScreen(recentProject, { showCreate = true }, { page = ProductPage.EDITOR }, { page = it })
-                    ProductPage.EDITOR -> EditorScreen { page = it }
+                    ProductPage.EDITOR -> FilamentEditorContent()
                     ProductPage.ASSETS -> AssetsScreen { page = ProductPage.EDITOR }
                     ProductPage.MATERIALS -> MaterialsScreen()
                     ProductPage.LIGHTING -> LightingScreen()

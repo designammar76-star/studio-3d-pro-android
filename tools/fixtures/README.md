@@ -4,7 +4,7 @@ This directory contains deterministic generators for small synthetic test assets
 
 ## Generate and verify the full fixture corpus
 
-Requires Python 3.12+ and Blender with its built-in FBX exporter:
+Requires Python 3.12+ and Blender 4.5.17 with its built-in FBX exporter:
 
 ~~~bash
 OUT=testdata/renderer-reference
@@ -20,6 +20,8 @@ The binary FBX fixture is generated from original procedural geometry and materi
 ## Provenance and limits
 
 Generated mesh, texture and environment values are original procedural test data created for this project and are dedicated to the public domain under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/legalcode). Blender is used only as a fixture-generation tool in CI; it is not an application runtime dependency.
+
+Blender 4.5.17 is pinned for reproducibility. The Ubuntu package supplied Blender 5.0.1, whose FBX exporter property registration failed in CI; the fixture workflow therefore installs the official 4.5.17 binary and verifies its SHA-256 against Blender's published checksum file.
 
 These small files are parser/renderer fixtures, not production assets or a comprehensive format-conformance corpus. FBX importer acceptance still requires opening the fixtures in the eventual native implementation and checking geometry/material results.
 

@@ -30,11 +30,19 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install Blender fixture generator
+      - name: Install pinned Blender 4.5.17 and verify official checksum
         run: |
-          sudo apt-get update
-          sudo apt-get install --yes blender
-          blender --version
+          set -euo pipefail
+          BLENDER_VERSION=4.5.17
+          BLENDER_BASE=https://download.blender.org/release/Blender4.5
+          ARCHIVE=blender-${BLENDER_VERSION}-linux-x64.tar.xz
+          cd "$RUNNER_TEMP"
+          curl --fail --location --retry 3 "$BLENDER_BASE/$ARCHIVE" --output "$ARCHIVE"
+          curl --fail --location --retry 3 "$BLENDER_BASE/blender-${BLENDER_VERSION}.sha256" --output blender.sha256
+          sha256sum --check --ignore-missing blender.sha256
+          tar -xf "$ARCHIVE" --directory "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/blender-${BLENDER_VERSION}-linux-x64" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/blender-${BLENDER_VERSION}-linux-x64/blender" --version
 
       - name: Generate deterministic non-FBX fixtures
         run: |

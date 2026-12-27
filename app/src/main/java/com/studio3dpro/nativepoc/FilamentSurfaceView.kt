@@ -199,6 +199,7 @@ class FilamentSurfaceView(
         grade: GradeSettings,
         gradeRevision: Int
     ) {
+        onSelection(0, null)
         startNanos = System.nanoTime()
         firstFrameNanos = 0L
         lastFrameNanos = 0L

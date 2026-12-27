@@ -129,11 +129,8 @@ private fun StudioEditorScreen(
     var lightingPreset by remember { mutableStateOf(LightingPreset.STUDIO) }
     var environmentIntensity by remember { mutableFloatStateOf(30_000f) }
     var environmentRotation by remember { mutableFloatStateOf(0f) }
-    var exposure by remember { mutableFloatStateOf(0f) }
-    var contrast by remember { mutableFloatStateOf(1f) }
-    var saturation by remember { mutableFloatStateOf(1f) }
-    var temperature by remember { mutableFloatStateOf(0f) }
-    var tint by remember { mutableFloatStateOf(0f) }
+    var gradeSettings by remember { mutableStateOf(GradeSettings()) }
+    var activeGradePreset by remember { mutableStateOf<ColorGradePreset?>(ColorGradePreset.NATURAL) }
     var gradeRevision by remember { mutableIntStateOf(0) }
     var metrics by remember { mutableStateOf(FrameMetrics.EMPTY) }
     var rendererStatus by remember { mutableStateOf("تهيئة محرك العرض") }
@@ -141,9 +138,7 @@ private fun StudioEditorScreen(
     var backendMenuExpanded by remember { mutableStateOf(false) }
 
     val lifecycleOwner = LocalLifecycleOwner.current
-    val grade = remember(exposure, contrast, saturation, temperature, tint) {
-        GradeSettings(exposure, contrast, saturation, temperature, tint)
-    }
+    val grade = gradeSettings
     var rendererView by remember(backend) { mutableStateOf<FilamentSurfaceView?>(null) }
 
     DisposableEffect(rendererView, lifecycleOwner) {
@@ -353,23 +348,21 @@ private fun StudioEditorScreen(
                             onRotationChange = { environmentRotation = it }
                         )
                         EditorSection.COLOR -> ColorPanel(
-                            exposure = exposure,
-                            contrast = contrast,
-                            saturation = saturation,
-                            temperature = temperature,
-                            tint = tint,
-                            onExposureChange = { exposure = it },
-                            onContrastChange = { contrast = it },
-                            onSaturationChange = { saturation = it },
-                            onTemperatureChange = { temperature = it },
-                            onTintChange = { tint = it },
+                            settings = gradeSettings,
+                            selectedPreset = activeGradePreset,
+                            onSettingsChange = {
+                                gradeSettings = it
+                                activeGradePreset = null
+                            },
+                            onPresetSelected = { preset ->
+                                gradeSettings = preset.settings
+                                activeGradePreset = preset
+                                gradeRevision++
+                            },
                             onGradeChangeFinished = { gradeRevision++ },
                             onReset = {
-                                exposure = 0f
-                                contrast = 1f
-                                saturation = 1f
-                                temperature = 0f
-                                tint = 0f
+                                gradeSettings = GradeSettings()
+                                activeGradePreset = ColorGradePreset.NATURAL
                                 gradeRevision++
                             }
                         )
@@ -514,16 +507,10 @@ private fun LightingPanel(
 
 @Composable
 private fun ColorPanel(
-    exposure: Float,
-    contrast: Float,
-    saturation: Float,
-    temperature: Float,
-    tint: Float,
-    onExposureChange: (Float) -> Unit,
-    onContrastChange: (Float) -> Unit,
-    onSaturationChange: (Float) -> Unit,
-    onTemperatureChange: (Float) -> Unit,
-    onTintChange: (Float) -> Unit,
+    settings: GradeSettings,
+    selectedPreset: ColorGradePreset?,
+    onSettingsChange: (GradeSettings) -> Unit,
+    onPresetSelected: (ColorGradePreset) -> Unit,
     onGradeChangeFinished: () -> Unit,
     onReset: () -> Unit
 ) {
@@ -531,11 +518,80 @@ private fun ColorPanel(
         modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(1.dp)
     ) {
-        CompactSlider("التعريض", exposure, -2f..2f, String.format(Locale.US, "%.2f EV", exposure), onExposureChange, onGradeChangeFinished)
-        CompactSlider("التباين", contrast, 0.5f..1.5f, String.format(Locale.US, "%.2f", contrast), onContrastChange, onGradeChangeFinished)
-        CompactSlider("التشبع", saturation, 0f..2f, String.format(Locale.US, "%.2f", saturation), onSaturationChange, onGradeChangeFinished)
-        CompactSlider("حرارة اللون", temperature, -1f..1f, String.format(Locale.US, "%.2f", temperature), onTemperatureChange, onGradeChangeFinished)
-        CompactSlider("الصبغة", tint, -1f..1f, String.format(Locale.US, "%.2f", tint), onTintChange, onGradeChangeFinished)
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(7.dp)
+        ) {
+            ColorGradePreset.values().forEach { preset ->
+                NativeChoiceChip(preset.title, selectedPreset == preset) {
+                    onPresetSelected(preset)
+                }
+            }
+        }
+        CompactSlider(
+            "التعريض",
+            settings.exposure,
+            -2f..2f,
+            String.format(Locale.US, "%.2f EV", settings.exposure),
+            { onSettingsChange(settings.copy(exposure = it)) },
+            onGradeChangeFinished
+        )
+        CompactSlider(
+            "السطوع",
+            settings.brightness,
+            -0.15f..0.15f,
+            String.format(Locale.US, "%+.2f", settings.brightness),
+            { onSettingsChange(settings.copy(brightness = it)) },
+            onGradeChangeFinished
+        )
+        CompactSlider(
+            "التباين",
+            settings.contrast,
+            0.5f..1.5f,
+            String.format(Locale.US, "%.2f", settings.contrast),
+            { onSettingsChange(settings.copy(contrast = it)) },
+            onGradeChangeFinished
+        )
+        CompactSlider(
+            "التشبع",
+            settings.saturation,
+            0f..2f,
+            String.format(Locale.US, "%.2f", settings.saturation),
+            { onSettingsChange(settings.copy(saturation = it)) },
+            onGradeChangeFinished
+        )
+        CompactSlider(
+            "تدوير اللون",
+            settings.hueRotationDegrees,
+            -180f..180f,
+            String.format(Locale.US, "%.0f°", settings.hueRotationDegrees),
+            { onSettingsChange(settings.copy(hueRotationDegrees = it)) },
+            onGradeChangeFinished
+        )
+        CompactSlider(
+            "Sepia",
+            settings.sepia,
+            0f..1f,
+            String.format(Locale.US, "%.2f", settings.sepia),
+            { onSettingsChange(settings.copy(sepia = it)) },
+            onGradeChangeFinished
+        )
+        CompactSlider(
+            "حرارة اللون",
+            settings.temperature,
+            -1f..1f,
+            String.format(Locale.US, "%.2f", settings.temperature),
+            { onSettingsChange(settings.copy(temperature = it)) },
+            onGradeChangeFinished
+        )
+        CompactSlider(
+            "الصبغة",
+            settings.tint,
+            -1f..1f,
+            String.format(Locale.US, "%.2f", settings.tint),
+            { onSettingsChange(settings.copy(tint = it)) },
+            onGradeChangeFinished
+        )
         Text(
             "إعادة ضبط اللون",
             modifier = Modifier
@@ -689,14 +745,6 @@ enum class LightingPreset(val title: String) {
     SHOWROOM("معرض"),
     DRAMATIC("درامي")
 }
-
-data class GradeSettings(
-    val exposure: Float = 0f,
-    val contrast: Float = 1f,
-    val saturation: Float = 1f,
-    val temperature: Float = 0f,
-    val tint: Float = 0f
-)
 
 data class FrameMetrics(
     val fps: Float,

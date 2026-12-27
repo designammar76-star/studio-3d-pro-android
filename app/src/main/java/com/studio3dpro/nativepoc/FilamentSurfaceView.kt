@@ -335,16 +335,31 @@ class FilamentSurfaceView(
         try {
             // ToneMapper is consumed synchronously while the LUT is built.
             val acesToneMapper = ToneMapper.ACES()
+            val channelMixer = ColorGradeMath.channelMixer(
+                hueRotationDegrees = settings.hueRotationDegrees,
+                sepia = settings.sepia
+            )
+            val brightnessOffset = ColorGradeMath.brightnessOffset(settings.brightness)
             val next = ColorGrading.Builder()
                 .quality(ColorGrading.QualityLevel.HIGH)
                 .toneMapper(acesToneMapper)
                 .exposure(settings.exposure.coerceIn(-2f, 2f))
-                .contrast(settings.contrast.coerceIn(0.5f, 1.5f))
-                .saturation(settings.saturation.coerceIn(0f, 2f))
                 .whiteBalance(
                     settings.temperature.coerceIn(-1f, 1f),
                     settings.tint.coerceIn(-1f, 1f)
                 )
+                .channelMixer(
+                    channelMixer[0], channelMixer[1], channelMixer[2],
+                    channelMixer[3], channelMixer[4], channelMixer[5],
+                    channelMixer[6], channelMixer[7], channelMixer[8]
+                )
+                .slopeOffsetPower(
+                    1f, 1f, 1f,
+                    brightnessOffset, brightnessOffset, brightnessOffset,
+                    1f, 1f, 1f
+                )
+                .contrast(settings.contrast.coerceIn(0.5f, 1.5f))
+                .saturation(settings.saturation.coerceIn(0f, 2f))
                 .gamutMapping(true)
                 .luminanceScaling(true)
                 .build(currentEngine)

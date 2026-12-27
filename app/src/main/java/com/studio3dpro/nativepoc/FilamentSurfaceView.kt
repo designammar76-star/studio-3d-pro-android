@@ -37,14 +37,7 @@ class FilamentSurfaceView(
     private val onStatus: (String) -> Unit
 ) : FrameLayout(context) {
 
-    private val surfaceView = SurfaceView(context).apply {
-        setZOrderMediaOverlay(true)
-        holder.setFormat(PixelFormat.OPAQUE)
-        setOnTouchListener { _, event: MotionEvent ->
-            viewer?.onTouchEvent(event)
-            true
-        }
-    }
+    private var surfaceView: SurfaceView = createSurfaceView()
 
     private var engine: Engine? = null
     private var viewer: ModelViewer? = null
@@ -56,8 +49,38 @@ class FilamentSurfaceView(
     private var environmentIntensity = initialEnvironmentIntensity
     private var environmentRotation = initialEnvironmentRotation
     private var appliedGradeRevision = Int.MIN_VALUE
+    private var latestGrade = initialGrade
+    private var latestGradeRevision = initialGradeRevision
     private var running = false
     private var disposed = false
+
+    /**
+     * Filament 1.82.0's ModelViewer destroys its engine from a SurfaceView detach
+     * listener. Each ModelViewer instance must therefore keep a one-shot SurfaceView:
+     * after detach we replace that SurfaceView instead of reusing it.
+     */
+    private val surfaceAttachStateListener = object : android.view.View.OnAttachStateChangeListener {
+        override fun onViewAttachedToWindow(view: android.view.View) = Unit
+
+        override fun onViewDetachedFromWindow(view: android.view.View) {
+            if (view !== surfaceView) return
+            pauseRendering()
+            forgetRendererDestroyedByModelViewer()
+
+            if (!disposed) {
+                post {
+                    if (disposed || surfaceView !== view) return@post
+                    removeView(view)
+                    val replacement = createSurfaceView()
+                    surfaceView = replacement
+                    replacement.addOnAttachStateChangeListener(surfaceAttachStateListener)
+                    initialiseRenderer(appliedPreset, latestGrade, latestGradeRevision)
+                    addView(replacement, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+                    if (isAttachedToWindow) resumeRendering()
+                }
+            }
+        }
+    }
     private var firstFrameNanos = 0L
     private var startNanos = System.nanoTime()
     private var lastMetricsEmission = 0L
@@ -99,11 +122,21 @@ class FilamentSurfaceView(
     }
 
     init {
+        surfaceView.addOnAttachStateChangeListener(surfaceAttachStateListener)
         addView(
             surfaceView,
             LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
         )
         initialiseRenderer(initialLightingPreset, initialGrade, initialGradeRevision)
+    }
+
+    private fun createSurfaceView(): SurfaceView = SurfaceView(context).apply {
+        setZOrderMediaOverlay(true)
+        holder.setFormat(PixelFormat.OPAQUE)
+        setOnTouchListener { _, event: MotionEvent ->
+            viewer?.onTouchEvent(event)
+            true
+        }
     }
 
     private fun initialiseRenderer(
@@ -286,7 +319,10 @@ class FilamentSurfaceView(
     }
 
     fun updateColorGrade(settings: GradeSettings, revision: Int) {
-        if (disposed || revision == appliedGradeRevision) return
+        if (disposed) return
+        latestGrade = settings
+        latestGradeRevision = revision
+        if (revision == appliedGradeRevision) return
         val currentEngine = engine ?: return
         val currentViewer = viewer ?: return
 
@@ -378,48 +414,84 @@ class FilamentSurfaceView(
     fun dispose() {
         if (disposed) return
         disposed = true
-        running = false
-        Choreographer.getInstance().removeFrameCallback(frameCallback)
+        pauseRendering()
         surfaceView.setOnTouchListener(null)
 
+        if (surfaceView.isAttachedToWindow) {
+            // ModelViewer 1.82.0 owns a detach listener that destroys its engine.
+            // Detach the SurfaceView and let that listener perform the one-time destroy.
+            removeView(surfaceView)
+        } else {
+            // A viewer created for a view that was never attached has no detach callback.
+            destroyRendererExplicitly()
+        }
+    }
+
+    private fun destroyRendererExplicitly() {
         val currentEngine = engine
         val currentViewer = viewer
-        if (currentEngine != null && currentViewer != null) {
-            try {
-                currentViewer.view.colorGrading = null
-                colorGrading?.let(currentEngine::destroyColorGrading)
-                colorGrading = null
+        if (currentViewer != null) {
+            if (currentEngine != null) {
+                runCatching { currentViewer.view.colorGrading = null }
+                runCatching { currentViewer.scene.indirectLight = null }
+                runCatching { currentViewer.scene.skybox = null }
 
-                currentViewer.scene.indirectLight = null
-                indirectLight?.let(currentEngine::destroyIndirectLight)
-                indirectLight = null
-
-                currentViewer.scene.skybox = null
-                skybox?.let(currentEngine::destroySkybox)
-                skybox = null
+                colorGrading?.let { resource ->
+                    runCatching { currentEngine.destroyColorGrading(resource) }
+                }
+                indirectLight?.let { resource ->
+                    runCatching { currentEngine.destroyIndirectLight(resource) }
+                }
+                skybox?.let { resource ->
+                    runCatching { currentEngine.destroySkybox(resource) }
+                }
 
                 customLightEntities.forEach { entity ->
-                    currentViewer.scene.remove(entity)
-                    currentEngine.destroyEntity(entity)
-                    EntityManager.get().destroy(entity)
+                    runCatching { currentViewer.scene.remove(entity) }
+                    runCatching { currentEngine.destroyEntity(entity) }
+                    runCatching { EntityManager.get().destroy(entity) }
                 }
-                customLightEntities.clear()
-
-                // ModelViewer owns reflectionCube/environmentCube and releases them in destroy().
-                currentViewer.destroy()
-            } catch (error: Throwable) {
-                Log.e(TAG, "Renderer cleanup failed", error)
-                try { currentViewer.destroy() } catch (_: Throwable) { }
             }
+            runCatching { currentViewer.destroy() }
+                .onFailure { Log.e(TAG, "Renderer cleanup failed", it) }
+        } else {
+            runCatching { currentEngine?.destroy() }
+                .onFailure { Log.e(TAG, "Engine cleanup failed", it) }
         }
+        clearRendererReferences()
+    }
 
+    /**
+     * The SurfaceView's ModelViewer detach listener already destroyed the engine.
+     * Drop app-owned handles without issuing a second destroy against that engine.
+     */
+    private fun forgetRendererDestroyedByModelViewer() {
+        customLightEntities.forEach { entity ->
+            runCatching { EntityManager.get().destroy(entity) }
+                .onFailure { Log.w(TAG, "Entity handle cleanup failed", it) }
+        }
+        clearRendererReferences()
+    }
+
+    private fun clearRendererReferences() {
         viewer = null
         engine = null
+        indirectLight = null
+        skybox = null
+        colorGrading = null
+        environmentCube = null
+        reflectionCube = null
+        customLightEntities.clear()
+        appliedGradeRevision = Int.MIN_VALUE
+        firstFrameNanos = 0L
+        lastFrameNanos = 0L
+        lastMetricsEmission = 0L
+        frameIntervals.clear()
     }
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
-        resumeRendering()
+        if (viewer != null) resumeRendering()
     }
 
     override fun onDetachedFromWindow() {

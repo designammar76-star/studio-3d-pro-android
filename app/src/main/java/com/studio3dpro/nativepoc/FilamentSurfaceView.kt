@@ -59,7 +59,8 @@ class FilamentSurfaceView(
      * listener. Each ModelViewer instance must therefore keep a one-shot SurfaceView:
      * after detach we replace that SurfaceView instead of reusing it.
      */
-    private val surfaceAttachStateListener = object : android.view.View.OnAttachStateChangeListener {
+    private val surfaceAttachStateListener: android.view.View.OnAttachStateChangeListener =
+        object : android.view.View.OnAttachStateChangeListener {
         override fun onViewAttachedToWindow(view: android.view.View) = Unit
 
         override fun onViewDetachedFromWindow(view: android.view.View) {

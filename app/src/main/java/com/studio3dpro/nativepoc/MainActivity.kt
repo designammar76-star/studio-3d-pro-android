@@ -46,6 +46,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -362,12 +363,12 @@ private fun StudioEditorScreen(
                             canUndo = transformHistory.canUndo,
                             canRedo = transformHistory.canRedo,
                             onEditChange = { transformEdit = it },
-                            onEditChangeFinished = {
+                            onEditChangeFinished = { completedEdit ->
                                 transformHistory = transformHistory.record(
                                     committedTransformEdit,
-                                    transformEdit
+                                    completedEdit
                                 )
-                                committedTransformEdit = transformEdit
+                                committedTransformEdit = completedEdit
                             },
                             onUndo = {
                                 transformHistory.undo()?.let { transition ->
@@ -530,11 +531,12 @@ private fun InspectorPanel(
     canUndo: Boolean,
     canRedo: Boolean,
     onEditChange: (TransformEdit) -> Unit,
-    onEditChangeFinished: () -> Unit,
+    onEditChangeFinished: (TransformEdit) -> Unit,
     onUndo: () -> Unit,
     onRedo: () -> Unit,
     onClearSelection: () -> Unit
 ) {
+    val latestEdit by rememberUpdatedState(edit)
     Column(
         modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(5.dp)
@@ -595,7 +597,7 @@ private fun InspectorPanel(
                     -2f..2f,
                     String.format(Locale.US, "%+.2f", edit.x),
                     { onEditChange(edit.copy(x = it)) },
-                    onEditChangeFinished
+                    { onEditChangeFinished(latestEdit) }
                 )
                 CompactSlider(
                     "الموقع Y",
@@ -603,7 +605,7 @@ private fun InspectorPanel(
                     -2f..2f,
                     String.format(Locale.US, "%+.2f", edit.y),
                     { onEditChange(edit.copy(y = it)) },
-                    onEditChangeFinished
+                    { onEditChangeFinished(latestEdit) }
                 )
                 CompactSlider(
                     "الموقع Z",
@@ -611,7 +613,7 @@ private fun InspectorPanel(
                     -2f..2f,
                     String.format(Locale.US, "%+.2f", edit.z),
                     { onEditChange(edit.copy(z = it)) },
-                    onEditChangeFinished
+                    { onEditChangeFinished(latestEdit) }
                 )
 
                 Text(
@@ -626,7 +628,7 @@ private fun InspectorPanel(
                     -180f..180f,
                     String.format(Locale.US, "%+.0f°", edit.rotationXDegrees),
                     { onEditChange(edit.copy(rotationXDegrees = it)) },
-                    onEditChangeFinished
+                    { onEditChangeFinished(latestEdit) }
                 )
                 CompactSlider(
                     "الدوران Y",
@@ -634,7 +636,7 @@ private fun InspectorPanel(
                     -180f..180f,
                     String.format(Locale.US, "%+.0f°", edit.rotationYDegrees),
                     { onEditChange(edit.copy(rotationYDegrees = it)) },
-                    onEditChangeFinished
+                    { onEditChangeFinished(latestEdit) }
                 )
                 CompactSlider(
                     "الدوران Z",
@@ -642,7 +644,7 @@ private fun InspectorPanel(
                     -180f..180f,
                     String.format(Locale.US, "%+.0f°", edit.rotationZDegrees),
                     { onEditChange(edit.copy(rotationZDegrees = it)) },
-                    onEditChangeFinished
+                    { onEditChangeFinished(latestEdit) }
                 )
 
                 Text(
@@ -657,7 +659,7 @@ private fun InspectorPanel(
                     0.25f..3f,
                     String.format(Locale.US, "%.2f×", edit.scaleX),
                     { onEditChange(edit.copy(scaleX = it)) },
-                    onEditChangeFinished
+                    { onEditChangeFinished(latestEdit) }
                 )
                 CompactSlider(
                     "الحجم Y",
@@ -665,7 +667,7 @@ private fun InspectorPanel(
                     0.25f..3f,
                     String.format(Locale.US, "%.2f×", edit.scaleY),
                     { onEditChange(edit.copy(scaleY = it)) },
-                    onEditChangeFinished
+                    { onEditChangeFinished(latestEdit) }
                 )
                 CompactSlider(
                     "الحجم Z",
@@ -673,7 +675,7 @@ private fun InspectorPanel(
                     0.25f..3f,
                     String.format(Locale.US, "%.2f×", edit.scaleZ),
                     { onEditChange(edit.copy(scaleZ = it)) },
-                    onEditChangeFinished
+                    { onEditChangeFinished(latestEdit) }
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -705,7 +707,7 @@ private fun InspectorPanel(
                             .clip(RoundedCornerShape(8.dp))
                             .clickable(onClick = {
                                 onEditChange(TransformEdit())
-                                onEditChangeFinished()
+                                onEditChangeFinished(TransformEdit())
                             })
                             .padding(horizontal = 10.dp, vertical = 5.dp),
                         color = StudioRed,

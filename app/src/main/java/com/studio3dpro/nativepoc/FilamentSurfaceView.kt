@@ -203,35 +203,113 @@ class FilamentSurfaceView(
         val equirectangular = HDRLoader.createTexture(engine, ByteBuffer.wrap(hdrBytes))
             ?: throw IllegalStateException("HDRLoader could not decode studio_environment.hdr")
 
-        val context = IBLPrefilterContext(engine)
-        val converter = IBLPrefilterContext.EquirectangularToCubemap(context)
-        val cubemap = converter.run(equirectangular)
-        converter.destroy()
+        var prefilterContext: IBLPrefilterContext? = null
+        var equirectangularConverter: IBLPrefilterContext.EquirectangularToCubemap? = null
+        var specularFilter: IBLPrefilterContext.SpecularFilter? = null
+        var cubemap: Texture? = null
+        var reflections: Texture? = null
+        var newIndirectLight: IndirectLight? = null
+        var newSkybox: Skybox? = null
+        var equirectangularReleased = false
+        var ownershipTransferred = false
 
-        val filter = IBLPrefilterContext.SpecularFilter(context)
-        val reflections = filter.run(cubemap)
-        filter.destroy()
-        context.destroy()
+        try {
+            prefilterContext = IBLPrefilterContext(engine)
+            equirectangularConverter =
+                IBLPrefilterContext.EquirectangularToCubemap(prefilterContext)
+            cubemap = equirectangularConverter.run(equirectangular)
+            // Texture.wrap(0) creates an unusable wrapper; validate native handles immediately.
+            cubemap.getNativeObject()
 
-        engine.destroyTexture(equirectangular)
-        environmentCube = cubemap
-        reflectionCube = reflections
+            // The converter no longer needs the source after producing the cubemap.
+            engine.destroyTexture(equirectangular)
+            equirectangularReleased = true
+            equirectangularConverter.destroy()
+            equirectangularConverter = null
 
-        val newIndirectLight = IndirectLight.Builder()
-            .reflections(reflections)
-            .intensity(environmentIntensity)
-            .build(engine)
-        val newSkybox = Skybox.Builder()
-            .environment(cubemap)
-            .build(engine)
+            specularFilter = IBLPrefilterContext.SpecularFilter(prefilterContext)
+            reflections = specularFilter.run(cubemap)
+            reflections.getNativeObject()
+            specularFilter.destroy()
+            specularFilter = null
 
-        indirectLight = newIndirectLight
-        skybox = newSkybox
-        modelViewer.scene.indirectLight = newIndirectLight
-        modelViewer.scene.skybox = newSkybox
-        // ModelViewer owns and releases these two GPU textures during destroy().
-        modelViewer.indirectLightCubemap = reflections
-        modelViewer.skyboxCubemap = cubemap
+            prefilterContext.destroy()
+            prefilterContext = null
+
+            newIndirectLight = IndirectLight.Builder()
+                .reflections(reflections)
+                .intensity(environmentIntensity)
+                .build(engine)
+            newSkybox = Skybox.Builder()
+                .environment(cubemap)
+                .build(engine)
+
+            // Attach scene resources only after all GPU objects have been constructed.
+            modelViewer.scene.indirectLight = newIndirectLight
+            modelViewer.scene.skybox = newSkybox
+
+            // ModelViewer owns and releases these two textures from destroy().
+            modelViewer.indirectLightCubemap = reflections
+            modelViewer.skyboxCubemap = cubemap
+
+            indirectLight = newIndirectLight
+            skybox = newSkybox
+            environmentCube = cubemap
+            reflectionCube = reflections
+            ownershipTransferred = true
+        } finally {
+            // Helper objects and temporary HDR textures are always released, including on
+            // exceptions in either prefilter pass or either lighting-object builder.
+            equirectangularConverter?.let { helper ->
+                runCatching { helper.destroy() }
+                    .onFailure { Log.w(TAG, "Equirectangular converter cleanup failed", it) }
+            }
+            specularFilter?.let { helper ->
+                runCatching { helper.destroy() }
+                    .onFailure { Log.w(TAG, "Specular filter cleanup failed", it) }
+            }
+            prefilterContext?.let { helperContext ->
+                runCatching { helperContext.destroy() }
+                    .onFailure { Log.w(TAG, "IBL prefilter context cleanup failed", it) }
+            }
+            if (!equirectangularReleased) {
+                runCatching { engine.destroyTexture(equirectangular) }
+                    .onFailure { Log.w(TAG, "Source HDR texture cleanup failed", it) }
+            }
+
+            if (!ownershipTransferred) {
+                // Undo any partial scene/view assignment before releasing the GPU resources.
+                if (modelViewer.scene.indirectLight === newIndirectLight) {
+                    modelViewer.scene.indirectLight = null
+                }
+                if (modelViewer.scene.skybox === newSkybox) {
+                    modelViewer.scene.skybox = null
+                }
+                if (modelViewer.indirectLightCubemap === reflections) {
+                    modelViewer.indirectLightCubemap = null
+                }
+                if (modelViewer.skyboxCubemap === cubemap) {
+                    modelViewer.skyboxCubemap = null
+                }
+
+                newIndirectLight?.let { resource ->
+                    runCatching { engine.destroyIndirectLight(resource) }
+                        .onFailure { Log.w(TAG, "IndirectLight rollback failed", it) }
+                }
+                newSkybox?.let { resource ->
+                    runCatching { engine.destroySkybox(resource) }
+                        .onFailure { Log.w(TAG, "Skybox rollback failed", it) }
+                }
+                reflections?.let { texture ->
+                    runCatching { engine.destroyTexture(texture) }
+                        .onFailure { Log.w(TAG, "Reflection cubemap rollback failed", it) }
+                }
+                cubemap?.let { texture ->
+                    runCatching { engine.destroyTexture(texture) }
+                        .onFailure { Log.w(TAG, "Environment cubemap rollback failed", it) }
+                }
+            }
+        }
     }
 
     private fun createAuxiliaryLights(engine: Engine, modelViewer: ModelViewer) {

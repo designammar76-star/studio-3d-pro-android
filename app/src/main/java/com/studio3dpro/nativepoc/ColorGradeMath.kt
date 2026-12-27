@@ -74,7 +74,7 @@ object ColorGradeMath {
         0f, 0f, 1f
     )
 
-    private val sepia = floatArrayOf(
+    private val sepiaMatrix = floatArrayOf(
         0.393f, 0.769f, 0.189f,
         0.349f, 0.686f, 0.168f,
         0.272f, 0.534f, 0.131f
@@ -82,9 +82,9 @@ object ColorGradeMath {
 
     fun channelMixer(hueRotationDegrees: Float, sepia: Float): FloatArray {
         val hue = hueRotationMatrix(hueRotationDegrees)
-        val amount = if (sepia.isFinite()) sepia.coerceIn(0f, 1f) else 0f
+        val sepiaAmount = if (sepia.isFinite()) sepia.coerceIn(0f, 1f) else 0f
         val sepiaBlend = FloatArray(9) { index ->
-            identity[index] * (1f - amount) + sepia[index] * amount
+            identity[index] * (1f - sepiaAmount) + sepiaMatrix[index] * sepiaAmount
         }
         return multiply3x3(sepiaBlend, hue).map {
             it.coerceIn(MIN_CHANNEL_COEFFICIENT, MAX_CHANNEL_COEFFICIENT)
@@ -97,7 +97,7 @@ object ColorGradeMath {
     }
 
     private fun hueRotationMatrix(degrees: Float): FloatArray {
-        val safeDegrees = if (degrees.isFinite()) degrees.coerceIn(-180f, 180f) else 0f
+        val safeDegrees = if (degrees.isFinite()) degrees % 360f else 0f
         val radians = Math.toRadians(safeDegrees.toDouble())
         val cosine = cos(radians).toFloat()
         val sine = sin(radians).toFloat()

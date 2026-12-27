@@ -68,7 +68,7 @@ class FilamentSurfaceView(
     private var latestGradeRevision = initialGradeRevision
     private var selectedEngineEntity = 0
     private var selectedBaseTransform: FloatArray? = null
-    private var appliedTranslationOffset = TransformOffset()
+    private var appliedTransformEdit = TransformEdit()
     private var running = false
     private var disposed = false
 
@@ -187,13 +187,16 @@ class FilamentSurfaceView(
     private fun selectEntity(entity: Int, currentViewer: ModelViewer) {
         selectedEngineEntity = entity
         selectedBaseTransform = null
-        appliedTranslationOffset = TransformOffset()
+        appliedTransformEdit = TransformEdit()
 
         val transformManager = engine?.transformManager
         if (transformManager != null && transformManager.hasComponent(entity)) {
             val instance = transformManager.getInstance(entity)
             if (instance != 0) {
-                selectedBaseTransform = transformManager.getTransform(instance, null)
+                val baseTransform = transformManager.getTransform(instance, null)
+                if (TransformMath.canEdit(baseTransform)) {
+                    selectedBaseTransform = baseTransform
+                }
             }
         }
 
@@ -206,12 +209,12 @@ class FilamentSurfaceView(
     fun clearSelection() {
         selectedEngineEntity = 0
         selectedBaseTransform = null
-        appliedTranslationOffset = TransformOffset()
+        appliedTransformEdit = TransformEdit()
         onSelection(null, false)
     }
 
-    fun updateSelectedTranslation(offset: TransformOffset) {
-        if (disposed || selectedEngineEntity == 0 || offset == appliedTranslationOffset) return
+    fun updateSelectedTransform(edit: TransformEdit) {
+        if (disposed || selectedEngineEntity == 0 || edit == appliedTransformEdit) return
         val baseTransform = selectedBaseTransform ?: return
         val transformManager = engine?.transformManager ?: return
         if (!transformManager.hasComponent(selectedEngineEntity)) {
@@ -226,9 +229,9 @@ class FilamentSurfaceView(
             return
         }
 
-        val updated = TransformMath.withLocalTranslationOffset(baseTransform, offset) ?: return
+        val updated = TransformMath.apply(baseTransform, edit) ?: return
         transformManager.setTransform(instance, updated)
-        appliedTranslationOffset = offset
+        appliedTransformEdit = edit
     }
 
     private fun createSurfaceView(): SurfaceView = SurfaceView(context).apply {
@@ -747,7 +750,7 @@ class FilamentSurfaceView(
         frameIntervals.clear()
         selectedEngineEntity = 0
         selectedBaseTransform = null
-        appliedTranslationOffset = TransformOffset()
+        appliedTransformEdit = TransformEdit()
     }
 
     override fun onAttachedToWindow() {

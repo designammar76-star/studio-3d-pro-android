@@ -138,7 +138,7 @@ private fun StudioEditorScreen(
     var rendererStatus by remember { mutableStateOf("تهيئة محرك العرض") }
     var selectedEntityName by remember { mutableStateOf("") }
     var selectedEntityHasTransform by remember { mutableStateOf(false) }
-    var transformOffset by remember { mutableStateOf(TransformOffset()) }
+    var transformEdit by remember { mutableStateOf(TransformEdit()) }
     var selectedSection by remember { mutableStateOf(EditorSection.SCENE) }
     var backendMenuExpanded by remember { mutableStateOf(false) }
 
@@ -245,7 +245,7 @@ private fun StudioEditorScreen(
                                 onSelection = { name, hasTransform ->
                                     selectedEntityName = name.orEmpty()
                                     selectedEntityHasTransform = hasTransform
-                                    transformOffset = TransformOffset()
+                                    transformEdit = TransformEdit()
                                     if (name != null) selectedSection = EditorSection.INSPECTOR
                                 }
                             ).also { rendererView = it }
@@ -254,7 +254,7 @@ private fun StudioEditorScreen(
                         update = { view ->
                             view.updateLighting(lightingPreset, environmentIntensity, environmentRotation, lightingRig)
                             view.updateColorGrade(grade, gradeRevision)
-                            view.updateSelectedTranslation(transformOffset)
+                            view.updateSelectedTransform(transformEdit)
                         },
                         onRelease = { view ->
                             view.dispose()
@@ -354,13 +354,13 @@ private fun StudioEditorScreen(
                         EditorSection.INSPECTOR -> InspectorPanel(
                             selectedEntityName = selectedEntityName,
                             hasTransform = selectedEntityHasTransform,
-                            translation = transformOffset,
-                            onTranslationChange = { transformOffset = it },
+                            edit = transformEdit,
+                            onEditChange = { transformEdit = it },
                             onClearSelection = {
                                 rendererView?.clearSelection()
                                 selectedEntityName = ""
                                 selectedEntityHasTransform = false
-                                transformOffset = TransformOffset()
+                                transformEdit = TransformEdit()
                             }
                         )
                         EditorSection.LIGHTING -> LightingPanel(
@@ -497,8 +497,8 @@ private fun ScenePanel(onOpenLighting: () -> Unit) {
 private fun InspectorPanel(
     selectedEntityName: String,
     hasTransform: Boolean,
-    translation: TransformOffset,
-    onTranslationChange: (TransformOffset) -> Unit,
+    edit: TransformEdit,
+    onEditChange: (TransformEdit) -> Unit,
     onClearSelection: () -> Unit
 ) {
     Column(
@@ -550,40 +550,97 @@ private fun InspectorPanel(
 
             if (hasTransform) {
                 Text(
-                    "إزاحة محلية من موضع العنصر الأصلي",
+                    "الموقع المحلي",
                     color = StudioMuted,
-                    fontSize = 10.sp
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold
                 )
                 CompactSlider(
                     "الموقع X",
-                    translation.x,
+                    edit.x,
                     -2f..2f,
-                    String.format(Locale.US, "%+.2f", translation.x),
-                    { onTranslationChange(translation.copy(x = it)) }
+                    String.format(Locale.US, "%+.2f", edit.x),
+                    { onEditChange(edit.copy(x = it)) }
                 )
                 CompactSlider(
                     "الموقع Y",
-                    translation.y,
+                    edit.y,
                     -2f..2f,
-                    String.format(Locale.US, "%+.2f", translation.y),
-                    { onTranslationChange(translation.copy(y = it)) }
+                    String.format(Locale.US, "%+.2f", edit.y),
+                    { onEditChange(edit.copy(y = it)) }
                 )
                 CompactSlider(
                     "الموقع Z",
-                    translation.z,
+                    edit.z,
                     -2f..2f,
-                    String.format(Locale.US, "%+.2f", translation.z),
-                    { onTranslationChange(translation.copy(z = it)) }
+                    String.format(Locale.US, "%+.2f", edit.z),
+                    { onEditChange(edit.copy(z = it)) }
+                )
+
+                Text(
+                    "الدوران المحلي",
+                    color = StudioMuted,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                CompactSlider(
+                    "الدوران X",
+                    edit.rotationXDegrees,
+                    -180f..180f,
+                    String.format(Locale.US, "%+.0f°", edit.rotationXDegrees),
+                    { onEditChange(edit.copy(rotationXDegrees = it)) }
+                )
+                CompactSlider(
+                    "الدوران Y",
+                    edit.rotationYDegrees,
+                    -180f..180f,
+                    String.format(Locale.US, "%+.0f°", edit.rotationYDegrees),
+                    { onEditChange(edit.copy(rotationYDegrees = it)) }
+                )
+                CompactSlider(
+                    "الدوران Z",
+                    edit.rotationZDegrees,
+                    -180f..180f,
+                    String.format(Locale.US, "%+.0f°", edit.rotationZDegrees),
+                    { onEditChange(edit.copy(rotationZDegrees = it)) }
+                )
+
+                Text(
+                    "المقياس",
+                    color = StudioMuted,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                CompactSlider(
+                    "الحجم X",
+                    edit.scaleX,
+                    0.25f..3f,
+                    String.format(Locale.US, "%.2f×", edit.scaleX),
+                    { onEditChange(edit.copy(scaleX = it)) }
+                )
+                CompactSlider(
+                    "الحجم Y",
+                    edit.scaleY,
+                    0.25f..3f,
+                    String.format(Locale.US, "%.2f×", edit.scaleY),
+                    { onEditChange(edit.copy(scaleY = it)) }
+                )
+                CompactSlider(
+                    "الحجم Z",
+                    edit.scaleZ,
+                    0.25f..3f,
+                    String.format(Locale.US, "%.2f×", edit.scaleZ),
+                    { onEditChange(edit.copy(scaleZ = it)) }
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.End
                 ) {
                     Text(
-                        "إعادة ضبط الموقع",
+                        "إعادة ضبط التحويل",
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
-                            .clickable(onClick = { onTranslationChange(TransformOffset()) })
+                            .clickable(onClick = { onEditChange(TransformEdit()) })
                             .padding(horizontal = 10.dp, vertical = 5.dp),
                         color = StudioRed,
                         fontSize = 10.sp,

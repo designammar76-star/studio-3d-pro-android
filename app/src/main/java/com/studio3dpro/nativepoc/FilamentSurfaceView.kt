@@ -38,7 +38,7 @@ class FilamentSurfaceView(
     initialGradeRevision: Int,
     private val onMetrics: (FrameMetrics) -> Unit,
     private val onStatus: (String) -> Unit,
-    private val onSelection: (Int, String?) -> Unit
+    private val onSelection: (String?, Boolean) -> Unit
 ) : FrameLayout(context) {
 
     private val tapGestureDetector = GestureDetector(
@@ -66,6 +66,9 @@ class FilamentSurfaceView(
     private var appliedGradeRevision = Int.MIN_VALUE
     private var latestGrade = initialGrade
     private var latestGradeRevision = initialGradeRevision
+    private var selectedEngineEntity = 0
+    private var selectedBaseTransform: FloatArray? = null
+    private var appliedTranslationOffset = TransformOffset()
     private var running = false
     private var disposed = false
 
@@ -173,15 +176,59 @@ class FilamentSurfaceView(
                 if (disposed || viewer !== currentViewer) return@OnPickCallback
                 val entity = result.renderable
                 if (entity == 0) {
-                    onSelection(0, null)
+                    clearSelection()
                     return@OnPickCallback
                 }
-                val name = currentViewer.asset?.getName(entity)
-                    ?.takeIf { it.isNotBlank() }
-                    ?: "عنصر ثلاثي الأبعاد"
-                onSelection(entity, name)
+                selectEntity(entity, currentViewer)
             }
         )
+    }
+
+    private fun selectEntity(entity: Int, currentViewer: ModelViewer) {
+        selectedEngineEntity = entity
+        selectedBaseTransform = null
+        appliedTranslationOffset = TransformOffset()
+
+        val transformManager = engine?.transformManager
+        if (transformManager != null && transformManager.hasComponent(entity)) {
+            val instance = transformManager.getInstance(entity)
+            if (instance != 0) {
+                selectedBaseTransform = transformManager.getTransform(instance, null)
+            }
+        }
+
+        val name = currentViewer.asset?.getName(entity)
+            ?.takeIf { it.isNotBlank() }
+            ?: "عنصر ثلاثي الأبعاد"
+        onSelection(name, selectedBaseTransform != null)
+    }
+
+    fun clearSelection() {
+        selectedEngineEntity = 0
+        selectedBaseTransform = null
+        appliedTranslationOffset = TransformOffset()
+        onSelection(null, false)
+    }
+
+    fun updateSelectedTranslation(offset: TransformOffset) {
+        if (disposed || selectedEngineEntity == 0 || offset == appliedTranslationOffset) return
+        val baseTransform = selectedBaseTransform ?: return
+        val transformManager = engine?.transformManager ?: return
+        if (!transformManager.hasComponent(selectedEngineEntity)) {
+            clearSelection()
+            return
+        }
+
+        // TransformManager instances are transient; resolve the current instance for each edit.
+        val instance = transformManager.getInstance(selectedEngineEntity)
+        if (instance == 0) {
+            clearSelection()
+            return
+        }
+
+        val updated = TransformMath.withLocalTranslationOffset(baseTransform, offset) ?: return
+        transformManager.setTransform(instance, updated)
+        appliedTranslationOffset = offset
     }
 
     private fun createSurfaceView(): SurfaceView = SurfaceView(context).apply {
@@ -199,7 +246,7 @@ class FilamentSurfaceView(
         grade: GradeSettings,
         gradeRevision: Int
     ) {
-        onSelection(0, null)
+        clearSelection()
         startNanos = System.nanoTime()
         firstFrameNanos = 0L
         lastFrameNanos = 0L
@@ -698,6 +745,9 @@ class FilamentSurfaceView(
         lastFrameNanos = 0L
         lastMetricsEmission = 0L
         frameIntervals.clear()
+        selectedEngineEntity = 0
+        selectedBaseTransform = null
+        appliedTranslationOffset = TransformOffset()
     }
 
     override fun onAttachedToWindow() {

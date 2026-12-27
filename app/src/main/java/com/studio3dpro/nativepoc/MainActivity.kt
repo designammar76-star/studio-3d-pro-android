@@ -136,8 +136,9 @@ private fun StudioEditorScreen(
     var gradeRevision by remember { mutableIntStateOf(0) }
     var metrics by remember { mutableStateOf(FrameMetrics.EMPTY) }
     var rendererStatus by remember { mutableStateOf("تهيئة محرك العرض") }
-    var selectedEngineEntity by remember { mutableIntStateOf(0) }
     var selectedEntityName by remember { mutableStateOf("") }
+    var selectedEntityHasTransform by remember { mutableStateOf(false) }
+    var transformOffset by remember { mutableStateOf(TransformOffset()) }
     var selectedSection by remember { mutableStateOf(EditorSection.SCENE) }
     var backendMenuExpanded by remember { mutableStateOf(false) }
 
@@ -241,10 +242,11 @@ private fun StudioEditorScreen(
                                 initialGradeRevision = gradeRevision,
                                 onMetrics = { metrics = it },
                                 onStatus = { rendererStatus = it },
-                                onSelection = { entity, name ->
-                                    selectedEngineEntity = entity
+                                onSelection = { name, hasTransform ->
                                     selectedEntityName = name.orEmpty()
-                                    if (entity != 0) selectedSection = EditorSection.INSPECTOR
+                                    selectedEntityHasTransform = hasTransform
+                                    transformOffset = TransformOffset()
+                                    if (name != null) selectedSection = EditorSection.INSPECTOR
                                 }
                             ).also { rendererView = it }
                         },
@@ -252,6 +254,7 @@ private fun StudioEditorScreen(
                         update = { view ->
                             view.updateLighting(lightingPreset, environmentIntensity, environmentRotation, lightingRig)
                             view.updateColorGrade(grade, gradeRevision)
+                            view.updateSelectedTranslation(transformOffset)
                         },
                         onRelease = { view ->
                             view.dispose()
@@ -349,11 +352,15 @@ private fun StudioEditorScreen(
                             onOpenLighting = { selectedSection = EditorSection.LIGHTING }
                         )
                         EditorSection.INSPECTOR -> InspectorPanel(
-                            selectedEngineEntity = selectedEngineEntity,
                             selectedEntityName = selectedEntityName,
+                            hasTransform = selectedEntityHasTransform,
+                            translation = transformOffset,
+                            onTranslationChange = { transformOffset = it },
                             onClearSelection = {
-                                selectedEngineEntity = 0
+                                rendererView?.clearSelection()
                                 selectedEntityName = ""
+                                selectedEntityHasTransform = false
+                                transformOffset = TransformOffset()
                             }
                         )
                         EditorSection.LIGHTING -> LightingPanel(
@@ -488,15 +495,17 @@ private fun ScenePanel(onOpenLighting: () -> Unit) {
 
 @Composable
 private fun InspectorPanel(
-    selectedEngineEntity: Int,
     selectedEntityName: String,
+    hasTransform: Boolean,
+    translation: TransformOffset,
+    onTranslationChange: (TransformOffset) -> Unit,
     onClearSelection: () -> Unit
 ) {
     Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(7.dp)
+        modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
-        if (selectedEngineEntity == 0) {
+        if (selectedEntityName.isBlank()) {
             Text(
                 "لا يوجد عنصر محدد",
                 color = StudioText,
@@ -520,16 +529,11 @@ private fun InspectorPanel(
                 ) {
                     Text("العنصر المحدد", color = StudioMuted, fontSize = 10.sp)
                     Text(
-                        selectedEntityName.ifBlank { "عنصر ثلاثي الأبعاد" },
+                        selectedEntityName,
                         color = StudioText,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1
-                    )
-                    Text(
-                        "مقبض محرك مؤقت: $selectedEngineEntity",
-                        color = StudioMuted,
-                        fontSize = 9.sp
                     )
                 }
                 Text(
@@ -543,11 +547,57 @@ private fun InspectorPanel(
                         .padding(horizontal = 9.dp, vertical = 6.dp)
                 )
             }
-            Text(
-                "تم ربط اختيار العنصر بالمحرر. أدوات التحويل وتحرير الخامات ستُربط لاحقاً بمعرّفات المشهد الدائمة.",
-                color = StudioMuted,
-                fontSize = 10.sp
-            )
+
+            if (hasTransform) {
+                Text(
+                    "إزاحة محلية من موضع العنصر الأصلي",
+                    color = StudioMuted,
+                    fontSize = 10.sp
+                )
+                CompactSlider(
+                    "الموقع X",
+                    translation.x,
+                    -2f..2f,
+                    String.format(Locale.US, "%+.2f", translation.x),
+                    { onTranslationChange(translation.copy(x = it)) }
+                )
+                CompactSlider(
+                    "الموقع Y",
+                    translation.y,
+                    -2f..2f,
+                    String.format(Locale.US, "%+.2f", translation.y),
+                    { onTranslationChange(translation.copy(y = it)) }
+                )
+                CompactSlider(
+                    "الموقع Z",
+                    translation.z,
+                    -2f..2f,
+                    String.format(Locale.US, "%+.2f", translation.z),
+                    { onTranslationChange(translation.copy(z = it)) }
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    Text(
+                        "إعادة ضبط الموقع",
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(onClick = { onTranslationChange(TransformOffset()) })
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                        color = StudioRed,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            } else {
+                Text(
+                    "هذا العنصر لا يوفّر مكوّن Transform قابلاً للتحرير.",
+                    color = StudioMuted,
+                    fontSize = 10.sp
+                )
+            }
+
             Text(
                 "إلغاء التحديد",
                 modifier = Modifier

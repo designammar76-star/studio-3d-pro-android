@@ -144,6 +144,11 @@ class FilamentSurfaceView(
         grade: GradeSettings,
         gradeRevision: Int
     ) {
+        startNanos = System.nanoTime()
+        firstFrameNanos = 0L
+        lastFrameNanos = 0L
+        lastMetricsEmission = 0L
+        frameIntervals.clear()
         try {
             Utils.init()
             val selectedBackend = when (backend) {
@@ -462,8 +467,9 @@ class FilamentSurfaceView(
     }
 
     /**
-     * The SurfaceView's ModelViewer detach listener already destroyed the engine.
-     * Drop app-owned handles without issuing a second destroy against that engine.
+     * ModelViewer 1.82.0 owns Engine destruction in its SurfaceView detach listener.
+     * This callback may run before or after that listener, so it only relinquishes
+     * app-owned handles and never calls destroy() on the viewer or engine.
      */
     private fun forgetRendererDestroyedByModelViewer() {
         customLightEntities.forEach { entity ->

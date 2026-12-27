@@ -106,6 +106,7 @@ private fun StudioNativeTheme(content: @Composable () -> Unit) {
 
 private enum class EditorSection(val title: String, val symbol: String) {
     SCENE("المشهد", "◇"),
+    INSPECTOR("الخصائص", "☷"),
     LIGHTING("الإضاءة", "☼"),
     COLOR("الألوان", "◐"),
     PERFORMANCE("الأداء", "⌁")
@@ -135,6 +136,8 @@ private fun StudioEditorScreen(
     var gradeRevision by remember { mutableIntStateOf(0) }
     var metrics by remember { mutableStateOf(FrameMetrics.EMPTY) }
     var rendererStatus by remember { mutableStateOf("تهيئة محرك العرض") }
+    var selectedEngineEntity by remember { mutableIntStateOf(0) }
+    var selectedEntityName by remember { mutableStateOf("") }
     var selectedSection by remember { mutableStateOf(EditorSection.SCENE) }
     var backendMenuExpanded by remember { mutableStateOf(false) }
 
@@ -237,7 +240,12 @@ private fun StudioEditorScreen(
                                 initialGrade = grade,
                                 initialGradeRevision = gradeRevision,
                                 onMetrics = { metrics = it },
-                                onStatus = { rendererStatus = it }
+                                onStatus = { rendererStatus = it },
+                                onSelection = { entity, name ->
+                                    selectedEngineEntity = entity
+                                    selectedEntityName = name.orEmpty()
+                                    if (entity != 0) selectedSection = EditorSection.INSPECTOR
+                                }
                             ).also { rendererView = it }
                         },
                         modifier = Modifier.fillMaxSize(),
@@ -339,6 +347,14 @@ private fun StudioEditorScreen(
                     when (selectedSection) {
                         EditorSection.SCENE -> ScenePanel(
                             onOpenLighting = { selectedSection = EditorSection.LIGHTING }
+                        )
+                        EditorSection.INSPECTOR -> InspectorPanel(
+                            selectedEngineEntity = selectedEngineEntity,
+                            selectedEntityName = selectedEntityName,
+                            onClearSelection = {
+                                selectedEngineEntity = 0
+                                selectedEntityName = ""
+                            }
                         )
                         EditorSection.LIGHTING -> LightingPanel(
                             preset = lightingPreset,
@@ -466,6 +482,83 @@ private fun ScenePanel(onOpenLighting: () -> Unit) {
             shape = RoundedCornerShape(10.dp)
         ) {
             Text("الإضاءة", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+@Composable
+private fun InspectorPanel(
+    selectedEngineEntity: Int,
+    selectedEntityName: String,
+    onClearSelection: () -> Unit
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(7.dp)
+    ) {
+        if (selectedEngineEntity == 0) {
+            Text(
+                "لا يوجد عنصر محدد",
+                color = StudioText,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+            Text(
+                "المس على مجسم داخل نافذة العرض لتحديده وقراءة خصائصه.",
+                color = StudioMuted,
+                fontSize = 10.sp
+            )
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Text("العنصر المحدد", color = StudioMuted, fontSize = 10.sp)
+                    Text(
+                        selectedEntityName.ifBlank { "عنصر ثلاثي الأبعاد" },
+                        color = StudioText,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
+                    )
+                    Text(
+                        "مقبض محرك مؤقت: $selectedEngineEntity",
+                        color = StudioMuted,
+                        fontSize = 9.sp
+                    )
+                }
+                Text(
+                    "محدد",
+                    color = StudioRed,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(StudioRed.copy(alpha = 0.12f))
+                        .padding(horizontal = 9.dp, vertical = 6.dp)
+                )
+            }
+            Text(
+                "تم ربط اختيار العنصر بالمحرر. أدوات التحويل وتحرير الخامات ستُربط لاحقاً بمعرّفات المشهد الدائمة.",
+                color = StudioMuted,
+                fontSize = 10.sp
+            )
+            Text(
+                "إلغاء التحديد",
+                modifier = Modifier
+                    .align(Alignment.End)
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = onClearSelection)
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                color = StudioRed,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold
+            )
         }
     }
 }

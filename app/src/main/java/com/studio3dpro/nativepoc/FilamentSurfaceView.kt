@@ -2,8 +2,11 @@ package com.studio3dpro.nativepoc
 
 import android.content.Context
 import android.graphics.PixelFormat
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import android.view.Choreographer
+import android.view.GestureDetector
 import android.view.MotionEvent
 import android.view.SurfaceView
 import android.widget.FrameLayout
@@ -34,8 +37,19 @@ class FilamentSurfaceView(
     initialGrade: GradeSettings,
     initialGradeRevision: Int,
     private val onMetrics: (FrameMetrics) -> Unit,
-    private val onStatus: (String) -> Unit
+    private val onStatus: (String) -> Unit,
+    private val onSelection: (Int, String?) -> Unit
 ) : FrameLayout(context) {
+
+    private val tapGestureDetector = GestureDetector(
+        context,
+        object : GestureDetector.SimpleOnGestureListener() {
+            override fun onSingleTapUp(event: MotionEvent): Boolean {
+                pickAt(event.x, event.y)
+                return true
+            }
+        }
+    )
 
     private var surfaceView: SurfaceView = createSurfaceView()
 
@@ -135,11 +149,47 @@ class FilamentSurfaceView(
         initialiseRenderer(initialLightingPreset, initialGrade, initialGradeRevision)
     }
 
+    private fun pickAt(touchX: Float, touchY: Float) {
+        val currentViewer = viewer ?: return
+        if (disposed || surfaceView.width <= 0 || surfaceView.height <= 0) return
+
+        val viewport = currentViewer.view.viewport
+        val pixel = ViewportCoordinates.mapTap(
+            touchX = touchX,
+            touchY = touchY,
+            surfaceWidth = surfaceView.width,
+            surfaceHeight = surfaceView.height,
+            viewportLeft = viewport.left,
+            viewportBottom = viewport.bottom,
+            viewportWidth = viewport.width,
+            viewportHeight = viewport.height
+        ) ?: return
+
+        currentViewer.view.pick(
+            pixel.x,
+            pixel.y,
+            Handler(Looper.getMainLooper()),
+            View.OnPickCallback { result ->
+                if (disposed || viewer !== currentViewer) return@OnPickCallback
+                val entity = result.renderable
+                if (entity == 0) {
+                    onSelection(0, null)
+                    return@OnPickCallback
+                }
+                val name = currentViewer.asset?.getName(entity)
+                    ?.takeIf { it.isNotBlank() }
+                    ?: "عنصر ثلاثي الأبعاد"
+                onSelection(entity, name)
+            }
+        )
+    }
+
     private fun createSurfaceView(): SurfaceView = SurfaceView(context).apply {
         setZOrderMediaOverlay(true)
         holder.setFormat(PixelFormat.OPAQUE)
         setOnTouchListener { _, event: MotionEvent ->
             viewer?.onTouchEvent(event)
+            tapGestureDetector.onTouchEvent(event)
             true
         }
     }

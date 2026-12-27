@@ -129,6 +129,7 @@ private fun StudioEditorScreen(
     var lightingPreset by remember { mutableStateOf(LightingPreset.STUDIO) }
     var environmentIntensity by remember { mutableFloatStateOf(30_000f) }
     var environmentRotation by remember { mutableFloatStateOf(0f) }
+    var lightingRig by remember { mutableStateOf(LightingRigSettings()) }
     var gradeSettings by remember { mutableStateOf(GradeSettings()) }
     var activeGradePreset by remember { mutableStateOf<ColorGradePreset?>(ColorGradePreset.NATURAL) }
     var gradeRevision by remember { mutableIntStateOf(0) }
@@ -241,7 +242,7 @@ private fun StudioEditorScreen(
                         },
                         modifier = Modifier.fillMaxSize(),
                         update = { view ->
-                            view.updateLighting(lightingPreset, environmentIntensity, environmentRotation)
+                            view.updateLighting(lightingPreset, environmentIntensity, environmentRotation, lightingRig)
                             view.updateColorGrade(grade, gradeRevision)
                         },
                         onRelease = { view ->
@@ -345,7 +346,9 @@ private fun StudioEditorScreen(
                             intensity = environmentIntensity,
                             onIntensityChange = { environmentIntensity = it },
                             rotation = environmentRotation,
-                            onRotationChange = { environmentRotation = it }
+                            onRotationChange = { environmentRotation = it },
+                            rig = lightingRig,
+                            onRigChange = { lightingRig = it }
                         )
                         EditorSection.COLOR -> ColorPanel(
                             settings = gradeSettings,
@@ -474,7 +477,9 @@ private fun LightingPanel(
     intensity: Float,
     onIntensityChange: (Float) -> Unit,
     rotation: Float,
-    onRotationChange: (Float) -> Unit
+    onRotationChange: (Float) -> Unit,
+    rig: LightingRigSettings,
+    onRigChange: (LightingRigSettings) -> Unit
 ) {
     Column(
         modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
@@ -501,6 +506,27 @@ private fun LightingPanel(
             range = 0f..360f,
             valueLabel = String.format(Locale.US, "%.0f°", rotation),
             onValueChange = onRotationChange
+        )
+        CompactSlider(
+            title = "الضوء الرئيسي",
+            value = rig.keyIntensityScale,
+            range = 0f..2f,
+            valueLabel = String.format(Locale.US, "%.2f×", rig.keyIntensityScale),
+            onValueChange = { onRigChange(rig.copy(keyIntensityScale = it)) }
+        )
+        CompactSlider(
+            title = "ضوء التعبئة",
+            value = rig.fillIntensityScale,
+            range = 0f..2f,
+            valueLabel = String.format(Locale.US, "%.2f×", rig.fillIntensityScale),
+            onValueChange = { onRigChange(rig.copy(fillIntensityScale = it)) }
+        )
+        CompactSlider(
+            title = "ضوء الحافة",
+            value = rig.rimIntensityScale,
+            range = 0f..2f,
+            valueLabel = String.format(Locale.US, "%.2f×", rig.rimIntensityScale),
+            onValueChange = { onRigChange(rig.copy(rimIntensityScale = it)) }
         )
     }
 }

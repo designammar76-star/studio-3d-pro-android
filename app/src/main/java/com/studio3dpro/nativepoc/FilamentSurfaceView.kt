@@ -48,6 +48,7 @@ class FilamentSurfaceView(
     private var reflectionCube: Texture? = null
     private var environmentIntensity = initialEnvironmentIntensity
     private var environmentRotation = initialEnvironmentRotation
+    private var lightingRig = LightingRigSettings()
     private var appliedGradeRevision = Int.MIN_VALUE
     private var latestGrade = initialGrade
     private var latestGradeRevision = initialGradeRevision
@@ -165,7 +166,7 @@ class FilamentSurfaceView(
             loadCalibrationModel(modelViewer)
             createHdrEnvironment(createdEngine, modelViewer)
             createAuxiliaryLights(createdEngine, modelViewer)
-            updateLighting(preset, environmentIntensity, environmentRotation)
+            updateLighting(preset, environmentIntensity, environmentRotation, lightingRig)
             updateColorGrade(grade, gradeRevision)
             onStatus("تم إنشاء ${backend.label} — تحميل المشهد المرجعي")
         } catch (error: Throwable) {
@@ -262,11 +263,13 @@ class FilamentSurfaceView(
     fun updateLighting(
         preset: LightingPreset,
         environmentIntensity: Float,
-        environmentRotationDegrees: Float
+        environmentRotationDegrees: Float,
+        rig: LightingRigSettings
     ) {
         if (disposed) return
         this.environmentIntensity = environmentIntensity.coerceIn(2_000f, 60_000f)
         this.environmentRotation = environmentRotationDegrees.coerceIn(0f, 360f)
+        this.lightingRig = LightingMath.normalized(rig)
         appliedPreset = preset
 
         val currentEngine = engine ?: return
@@ -291,7 +294,10 @@ class FilamentSurfaceView(
         val keyInstance = lightManager.getInstance(modelViewer.light)
         if (keyInstance != 0) {
             lightManager.setColor(keyInstance, key.color)
-            lightManager.setIntensity(keyInstance, key.intensity)
+            lightManager.setIntensity(
+                keyInstance,
+                LightingMath.scaledIntensity(key.intensity, lightingRig.keyIntensityScale)
+            )
             lightManager.setDirection(keyInstance, key.direction)
         }
 
@@ -299,7 +305,11 @@ class FilamentSurfaceView(
         if (fillInstance != 0) {
             val fillColor = if (preset == LightingPreset.SUNSET) rgbHex(0xFDA4AF) else rgbHex(0xF8FAFC)
             lightManager.setColor(fillInstance, fillColor)
-            lightManager.setIntensity(fillInstance, if (preset == LightingPreset.DRAMATIC) 8_000f else 18_000f)
+            val fillBaseIntensity = if (preset == LightingPreset.DRAMATIC) 8_000f else 18_000f
+            lightManager.setIntensity(
+                fillInstance,
+                LightingMath.scaledIntensity(fillBaseIntensity, lightingRig.fillIntensityScale)
+            )
         }
 
         val rimInstance = customLightEntities.getOrNull(1)?.let(lightManager::getInstance) ?: 0
@@ -311,11 +321,15 @@ class FilamentSurfaceView(
                 LightingPreset.STUDIO -> rgbHex(0x93C5FD)
             }
             lightManager.setColor(rimInstance, rimColor)
-            lightManager.setIntensity(rimInstance, when (preset) {
+            val rimBaseIntensity = when (preset) {
                 LightingPreset.DRAMATIC -> 24_000f
                 LightingPreset.SHOWROOM -> 18_000f
                 else -> 15_000f
-            })
+            }
+            lightManager.setIntensity(
+                rimInstance,
+                LightingMath.scaledIntensity(rimBaseIntensity, lightingRig.rimIntensityScale)
+            )
         }
 
         indirectLight?.let { light ->

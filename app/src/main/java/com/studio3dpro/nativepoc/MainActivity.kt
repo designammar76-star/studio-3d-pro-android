@@ -117,11 +117,14 @@ fun FilamentEditorContent() {
     val capabilities = remember(context) {
         RendererCapabilities.fromPackageManager(context.packageManager)
     }
-    StudioEditorScreen(capabilities = capabilities)
+    StudioEditorScreen(capabilities = capabilities, embedded = true)
 }
 
 @Composable
-private fun StudioEditorScreen(capabilities: RendererCapabilities) {
+private fun StudioEditorScreen(
+    capabilities: RendererCapabilities,
+    embedded: Boolean = false
+) {
     var backend by remember { mutableStateOf(RendererBackend.OPENGL) }
     var lightingPreset by remember { mutableStateOf(LightingPreset.STUDIO) }
     var environmentIntensity by remember { mutableFloatStateOf(30_000f) }
@@ -202,7 +205,7 @@ private fun StudioEditorScreen(capabilities: RendererCapabilities) {
                 .padding(horizontal = 10.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            StudioTopBar(
+            if (!embedded) StudioTopBar(
                 backend = backend,
                 menuExpanded = backendMenuExpanded,
                 onBackendMenu = { backendMenuExpanded = true },

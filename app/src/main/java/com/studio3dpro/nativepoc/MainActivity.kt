@@ -139,6 +139,8 @@ private fun StudioEditorScreen(
     var selectedEntityName by remember { mutableStateOf("") }
     var selectedEntityHasTransform by remember { mutableStateOf(false) }
     var transformEdit by remember { mutableStateOf(TransformEdit()) }
+    var committedTransformEdit by remember { mutableStateOf(TransformEdit()) }
+    var transformHistory by remember { mutableStateOf(TransformHistory()) }
     var selectedSection by remember { mutableStateOf(EditorSection.SCENE) }
     var backendMenuExpanded by remember { mutableStateOf(false) }
 
@@ -246,6 +248,8 @@ private fun StudioEditorScreen(
                                     selectedEntityName = name.orEmpty()
                                     selectedEntityHasTransform = hasTransform
                                     transformEdit = TransformEdit()
+                                    committedTransformEdit = TransformEdit()
+                                    transformHistory = TransformHistory()
                                     if (name != null) selectedSection = EditorSection.INSPECTOR
                                 }
                             ).also { rendererView = it }
@@ -355,12 +359,37 @@ private fun StudioEditorScreen(
                             selectedEntityName = selectedEntityName,
                             hasTransform = selectedEntityHasTransform,
                             edit = transformEdit,
+                            canUndo = transformHistory.canUndo,
+                            canRedo = transformHistory.canRedo,
                             onEditChange = { transformEdit = it },
+                            onEditChangeFinished = {
+                                transformHistory = transformHistory.record(
+                                    committedTransformEdit,
+                                    transformEdit
+                                )
+                                committedTransformEdit = transformEdit
+                            },
+                            onUndo = {
+                                transformHistory.undo()?.let { transition ->
+                                    transformHistory = transition.history
+                                    transformEdit = transition.edit
+                                    committedTransformEdit = transition.edit
+                                }
+                            },
+                            onRedo = {
+                                transformHistory.redo()?.let { transition ->
+                                    transformHistory = transition.history
+                                    transformEdit = transition.edit
+                                    committedTransformEdit = transition.edit
+                                }
+                            },
                             onClearSelection = {
                                 rendererView?.clearSelection()
                                 selectedEntityName = ""
                                 selectedEntityHasTransform = false
                                 transformEdit = TransformEdit()
+                                committedTransformEdit = TransformEdit()
+                                transformHistory = TransformHistory()
                             }
                         )
                         EditorSection.LIGHTING -> LightingPanel(
@@ -498,7 +527,12 @@ private fun InspectorPanel(
     selectedEntityName: String,
     hasTransform: Boolean,
     edit: TransformEdit,
+    canUndo: Boolean,
+    canRedo: Boolean,
     onEditChange: (TransformEdit) -> Unit,
+    onEditChangeFinished: () -> Unit,
+    onUndo: () -> Unit,
+    onRedo: () -> Unit,
     onClearSelection: () -> Unit
 ) {
     Column(
@@ -560,21 +594,24 @@ private fun InspectorPanel(
                     edit.x,
                     -2f..2f,
                     String.format(Locale.US, "%+.2f", edit.x),
-                    { onEditChange(edit.copy(x = it)) }
+                    { onEditChange(edit.copy(x = it)) },
+                    onEditChangeFinished
                 )
                 CompactSlider(
                     "الموقع Y",
                     edit.y,
                     -2f..2f,
                     String.format(Locale.US, "%+.2f", edit.y),
-                    { onEditChange(edit.copy(y = it)) }
+                    { onEditChange(edit.copy(y = it)) },
+                    onEditChangeFinished
                 )
                 CompactSlider(
                     "الموقع Z",
                     edit.z,
                     -2f..2f,
                     String.format(Locale.US, "%+.2f", edit.z),
-                    { onEditChange(edit.copy(z = it)) }
+                    { onEditChange(edit.copy(z = it)) },
+                    onEditChangeFinished
                 )
 
                 Text(
@@ -588,21 +625,24 @@ private fun InspectorPanel(
                     edit.rotationXDegrees,
                     -180f..180f,
                     String.format(Locale.US, "%+.0f°", edit.rotationXDegrees),
-                    { onEditChange(edit.copy(rotationXDegrees = it)) }
+                    { onEditChange(edit.copy(rotationXDegrees = it)) },
+                    onEditChangeFinished
                 )
                 CompactSlider(
                     "الدوران Y",
                     edit.rotationYDegrees,
                     -180f..180f,
                     String.format(Locale.US, "%+.0f°", edit.rotationYDegrees),
-                    { onEditChange(edit.copy(rotationYDegrees = it)) }
+                    { onEditChange(edit.copy(rotationYDegrees = it)) },
+                    onEditChangeFinished
                 )
                 CompactSlider(
                     "الدوران Z",
                     edit.rotationZDegrees,
                     -180f..180f,
                     String.format(Locale.US, "%+.0f°", edit.rotationZDegrees),
-                    { onEditChange(edit.copy(rotationZDegrees = it)) }
+                    { onEditChange(edit.copy(rotationZDegrees = it)) },
+                    onEditChangeFinished
                 )
 
                 Text(
@@ -616,31 +656,57 @@ private fun InspectorPanel(
                     edit.scaleX,
                     0.25f..3f,
                     String.format(Locale.US, "%.2f×", edit.scaleX),
-                    { onEditChange(edit.copy(scaleX = it)) }
+                    { onEditChange(edit.copy(scaleX = it)) },
+                    onEditChangeFinished
                 )
                 CompactSlider(
                     "الحجم Y",
                     edit.scaleY,
                     0.25f..3f,
                     String.format(Locale.US, "%.2f×", edit.scaleY),
-                    { onEditChange(edit.copy(scaleY = it)) }
+                    { onEditChange(edit.copy(scaleY = it)) },
+                    onEditChangeFinished
                 )
                 CompactSlider(
                     "الحجم Z",
                     edit.scaleZ,
                     0.25f..3f,
                     String.format(Locale.US, "%.2f×", edit.scaleZ),
-                    { onEditChange(edit.copy(scaleZ = it)) }
+                    { onEditChange(edit.copy(scaleZ = it)) },
+                    onEditChangeFinished
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End
+                    horizontalArrangement = Arrangement.spacedBy(14.dp, Alignment.End)
                 ) {
+                    Text(
+                        "تراجع",
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(enabled = canUndo, onClick = onUndo)
+                            .padding(horizontal = 9.dp, vertical = 5.dp),
+                        color = if (canUndo) StudioText else StudioMuted.copy(alpha = 0.45f),
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        "إعادة",
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(enabled = canRedo, onClick = onRedo)
+                            .padding(horizontal = 9.dp, vertical = 5.dp),
+                        color = if (canRedo) StudioText else StudioMuted.copy(alpha = 0.45f),
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold
+                    )
                     Text(
                         "إعادة ضبط التحويل",
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
-                            .clickable(onClick = { onEditChange(TransformEdit()) })
+                            .clickable(onClick = {
+                                onEditChange(TransformEdit())
+                                onEditChangeFinished()
+                            })
                             .padding(horizontal = 10.dp, vertical = 5.dp),
                         color = StudioRed,
                         fontSize = 10.sp,

@@ -87,6 +87,8 @@ class FilamentSurfaceView(
     private var startNanos = System.nanoTime()
     private var lastMetricsEmission = 0L
     private var lastFrameNanos = 0L
+    private var lastModelProgressBucket = -1
+    private var modelLoadCompleted = false
     private val frameIntervals = ArrayDeque<Float>()
     private val customLightEntities = mutableListOf<Int>()
     private var appliedPreset = initialLightingPreset
@@ -116,6 +118,7 @@ class FilamentSurfaceView(
                 }
                 lastFrameNanos = frameTimeNanos
             }
+            reportModelLoadProgress()
             if (lastMetricsEmission == 0L || frameTimeNanos - lastMetricsEmission >= 1_000_000_000L) {
                 lastMetricsEmission = frameTimeNanos
                 emitMetrics(frameTimeNanos)
@@ -194,8 +197,51 @@ class FilamentSurfaceView(
 
     private fun loadCalibrationModel(modelViewer: ModelViewer) {
         val bytes = context.assets.open("reference_sphere.glb").use { it.readBytes() }
+        check(bytes.isNotEmpty()) { "reference_sphere.glb is empty" }
+
         modelViewer.loadModelGlb(ByteBuffer.wrap(bytes))
+        val asset = modelViewer.asset
+            ?: throw IllegalStateException("Filament could not create the reference GLB asset")
+        check(asset.renderableEntities.isNotEmpty()) {
+            "reference_sphere.glb contains no renderable entities"
+        }
+
+        val halfExtent = asset.boundingBox.halfExtent
+        check(halfExtent.size >= 3 && halfExtent.take(3).all { it.isFinite() }) {
+            "reference_sphere.glb has invalid bounds"
+        }
+        val maxHalfExtent = maxOf(
+            kotlin.math.abs(halfExtent[0]),
+            kotlin.math.abs(halfExtent[1]),
+            kotlin.math.abs(halfExtent[2])
+        )
+        check(maxHalfExtent > 1e-6f) {
+            "reference_sphere.glb has zero-sized bounds"
+        }
+
         modelViewer.transformToUnitCube()
+        lastModelProgressBucket = -1
+        modelLoadCompleted = false
+        onStatus("تم إنشاء النموذج المرجعي — بدء تحميل الخامات")
+    }
+
+    private fun reportModelLoadProgress() {
+        val modelViewer = viewer ?: return
+        if (modelViewer.asset == null || modelLoadCompleted) return
+
+        val percentage = ModelLoadProgress.percent(modelViewer.progress) ?: return
+        if (percentage >= 100) {
+            modelLoadCompleted = true
+            lastModelProgressBucket = 10
+            onStatus("اكتمل تحميل النموذج المرجعي وخاماته")
+            return
+        }
+
+        val bucket = percentage / 10
+        if (bucket != lastModelProgressBucket) {
+            lastModelProgressBucket = bucket
+            onStatus("تحميل النموذج المرجعي: $percentage%")
+        }
     }
 
     private fun createHdrEnvironment(engine: Engine, modelViewer: ModelViewer) {

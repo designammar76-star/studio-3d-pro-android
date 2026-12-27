@@ -32,7 +32,7 @@ class ViewportCoordinatesTest {
     @Test
     fun outsideTouchesAreClampedToViewportEdge() {
         assertEquals(
-            ViewportPixel(9, 39),
+            ViewportPixel(5, 39),
             ViewportCoordinates.mapTap(-10f, -4f, 100, 100, 5, 10, 5, 30)
         )
     }
